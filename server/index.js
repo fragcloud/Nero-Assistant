@@ -19,20 +19,25 @@ const { WebSocketServer, WebSocket } = require('ws');
 const paths = require('./paths');
 const knowledge = require('./knowledge');
 const { createLogger } = require('./logger');
-const { createEventBus, validateEvent } = require('./events');
+const { createEventBus, validateEvent, decodeBinaryFrame, validateAudioInFrame } = require('./events');
 const { createTelemetryStore } = require('./telemetry');
 const security = require('./security');
 const { createMemoryEngine } = require('./memory');
 const { createKeyPool } = require('./keys');
 const { getDb, closeDb } = require('./db');
+const { createNativeBridge } = require('./native');
+const { createPersona } = require('./persona');
+const { createToolRegistry, registerCoreTools } = require('./tools');
+const { createBrain } = require('./ai');
+const { createLiveGateway } = require('./live');
 
 const VERSION = require('../package.json').version;
 const PUBLIC_DIR = path.join(paths.ROOT, 'public');
 const HOST = '127.0.0.1';
 
-function readEnvFile() {
+function readEnvFile(file = paths.ENV_PATH) {
   try {
-    return dotenv.parse(fs.readFileSync(paths.ENV_PATH, 'utf8'));
+    return dotenv.parse(fs.readFileSync(file, 'utf8'));
   } catch {
     return {};
   }
@@ -52,6 +57,11 @@ function createNeroServer({
   logger = null,
   db = null,
   configStore = null,
+  envPath = paths.ENV_PATH,
+  nativeBridge = null,
+  brainOptions = {},
+  liveOptions = {},
+  listModelsFn = null,
 } = {}) {
   paths.ensureHome();
   paths.ensureDir(paths.LOGS_DIR);
@@ -69,11 +79,37 @@ function createNeroServer({
   const sessionToken = crypto.randomBytes(32).toString('hex');
   const internalToken = crypto.randomBytes(32).toString('hex');
 
-  dotenv.config({ path: paths.ENV_PATH, quiet: true });
+  dotenv.config({ path: envPath, quiet: true });
   const keyPool = createKeyPool({
+    envPath,
     telemetry,
     emit: bus.emit,
     log: (level, msg) => (log[level] || log.info)(msg),
+  });
+
+  const native = nativeBridge || createNativeBridge({ log: log.child('native') });
+  const persona = createPersona({ getConfig: () => store.loadConfig() });
+  const brain = createBrain({
+    getConfig: () => store.loadConfig(),
+    keyPool,
+    memory,
+    telemetry,
+    native,
+    db: database,
+    emit: bus.emit,
+    logger: log.child('brain'),
+    envPath,
+    ...brainOptions,
+  });
+  const tools = createToolRegistry({
+    emit: bus.emit,
+    logger: log.child('tools'),
+  });
+  registerCoreTools({
+    registry: tools,
+    memory,
+    brain,
+    getConfig: () => store.loadConfig(),
   });
 
   const app = express();
@@ -84,6 +120,28 @@ function createNeroServer({
   const uiClients = new Set();
   /** @type {Set<import('ws').WebSocket>} */
   const internalClients = new Set();
+
+  function broadcastBinary(frame) {
+    for (const client of uiClients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(frame, { binary: true });
+      }
+    }
+  }
+
+  const live = createLiveGateway({
+    getConfig: () => store.loadConfig(),
+    keyPool,
+    memory,
+    telemetry,
+    tools,
+    persona,
+    native,
+    emit: bus.emit,
+    sendBinary: broadcastBinary,
+    logger: log.child('live'),
+    ...liveOptions,
+  });
 
   const requestedPort = portOverride === null || portOverride === undefined ? null : Number(portOverride);
   let boundPort = requestedPort === null ? config.server.port : requestedPort;
@@ -109,7 +167,7 @@ function createNeroServer({
   // Webhook stub: token is validated here, payload handling lands in S2b.
   const webhookLimiter = security.createRateLimiter({ windowMs: 60_000, max: 30 });
   app.post('/api/agent-webhook', webhookLimiter, (req, res) => {
-    const expected = readEnvFile().NERO_WEBHOOK_TOKEN || '';
+    const expected = readEnvFile(envPath).NERO_WEBHOOK_TOKEN || '';
     const provided = req.get('x-nero-token') || '';
     if (!expected || !security.safeEqual(provided, expected)) {
       res.status(401).json({ error: 'invalid_webhook_token' });
@@ -130,7 +188,7 @@ function createNeroServer({
   );
 
   function maskedSettings() {
-    const env = readEnvFile();
+    const env = readEnvFile(envPath);
     const cfg = store.loadConfig();
     return {
       config_version: cfg.config_version,
@@ -157,7 +215,7 @@ function createNeroServer({
         store.saveConfig(body.config);
         const after = store.loadConfig();
         changed.push(...Object.keys(body.config));
-        if (before.live.silent_mode !== after.live.silent_mode) bus.emit('silent_mode', { enabled: after.live.silent_mode });
+        if (before.live.silent_mode !== after.live.silent_mode) live.setSilentMode(after.live.silent_mode);
         if (before.autonomy.mode !== after.autonomy.mode) bus.emit('autonomy', { mode: after.autonomy.mode });
       }
       if (body.env && typeof body.env === 'object') {
@@ -321,7 +379,21 @@ function createNeroServer({
 
     ws.on('message', (data, isBinary) => {
       if (isBinary) {
-        // TODO(session-2a): binary audio framing `[4-byte len][JSON][payload]`.
+        if (!authed) {
+          ws.close(4401, 'unauthorized');
+          return;
+        }
+        const decoded = decodeBinaryFrame(data);
+        if (!decoded.ok) {
+          send(ws, 'error', { code: 'bad_binary_frame', message: decoded.reason });
+          return;
+        }
+        const check = validateAudioInFrame(decoded.header, decoded.payload);
+        if (!check.ok) {
+          send(ws, 'error', { code: 'bad_binary_frame', message: check.reason });
+          return;
+        }
+        live.handleAudioIn(decoded.payload, decoded.header);
         return;
       }
       let message;
@@ -336,7 +408,7 @@ function createNeroServer({
           authed = true;
           clearTimeout(authTimer);
           uiClients.add(ws);
-          send(ws, 'state', { state: 'idle' });
+          send(ws, 'state', { state: live.getState() });
           return;
         }
         send(ws, 'error', { code: 'unauthorized', message: 'hello with a valid session token is required' });
@@ -374,19 +446,18 @@ function createNeroServer({
     ws.on('close', () => internalClients.delete(ws));
   });
 
-  // ---- UI -> server handlers (S1 subset; the rest are explicit stubs) ----
-  bus.onClient('text', () => {
-    if (!keyPool.hasKeys()) {
-      bus.emit('error', { code: 'no_api_key', message: 'Add a Gemini API key in Settings to chat.' });
-      return;
-    }
-    // TODO(session-2a): route to the Live gateway / consult_brain.
-    bus.emit('error', { code: 'not_implemented', message: 'Chat lands in session 2a.' });
+  // ---- UI -> server handlers ----
+  bus.onClient('text', ({ text }) => {
+    void live.sendText(text, { origin: 'user' });
   });
 
   bus.onClient('set_silent_mode', ({ value }) => {
     store.saveConfig({ live: { silent_mode: value } });
-    bus.emit('silent_mode', { enabled: value });
+    live.setSilentMode(value);
+  });
+
+  bus.onClient('set_mute', ({ value }) => {
+    live.setMute(value);
   });
 
   bus.onClient('set_autonomy', ({ value }) => {
@@ -395,7 +466,17 @@ function createNeroServer({
   });
 
   bus.onClient('set_listen_mode', ({ value }) => {
+    const previous = store.loadConfig().live.listen_mode;
     store.saveConfig({ live: { listen_mode: value } });
+    if (value === 'dictate') {
+      live.startDictation();
+    } else if (previous === 'dictate') {
+      void live.finishDictation('listen_mode_changed');
+    }
+  });
+
+  bus.onClient('interrupt', () => {
+    live.interrupt('ws_interrupt');
   });
 
   bus.onClient('rewind_timeline', async ({ fromId }) => {
@@ -415,8 +496,11 @@ function createNeroServer({
   });
 
   function emergencyStop(reason = 'manual') {
-    // TODO(session-2b): abort Live audio, tree-kill children, reject pending confirms, purge frame, mute mic.
+    // (1) Abort Live generation + flush audio, (7) mute mic.
+    live.abortAll('emergency_stop');
+    // TODO(session-2b): (2) tree-kill children, (3) reject pending confirms, (4) pause triggers (S3), (6) purge frame.
     log.warn(`emergency stop (${reason})`);
+    store.saveConfig({ autonomy: { mode: 'passive' } });
     bus.emit('autonomy', { mode: 'passive' });
     bus.emit('state', { state: 'idle', reason: 'emergency_stop' });
     log.appendAction({
@@ -439,6 +523,7 @@ function createNeroServer({
   }
 
   let pruneTimer = null;
+  let modelCheckPromise = null;
 
   async function start() {
     await new Promise((resolve, reject) => {
@@ -458,7 +543,7 @@ function createNeroServer({
     boundPort = server.address().port;
     paths.writeRuntime({ port: boundPort, internalToken, sessionToken });
     try {
-      const loaded = dotenv.config({ path: paths.ENV_PATH, quiet: true });
+      const loaded = dotenv.config({ path: envPath, quiet: true });
       if (loaded.parsed) keyPool.reloadKeys();
     } catch {
       /* keys already loaded from process env */
@@ -466,12 +551,21 @@ function createNeroServer({
     pruneNow();
     pruneTimer = setInterval(pruneNow, 24 * 60 * 60 * 1000);
     pruneTimer.unref?.();
+
+    if (keyPool.hasKeys()) {
+      modelCheckPromise = brain.checkConfiguredModels(listModelsFn ? { listModelsFn } : {});
+      if (listModelsFn) await modelCheckPromise;
+      else modelCheckPromise.catch(() => {});
+    }
+
     log.info(`NERO listening on http://${HOST}:${boundPort} (${keyPool.hasKeys() ? 'ready' : 'onboarding mode, 0 keys'})`);
     return { port: boundPort, url: `http://${HOST}:${boundPort}` };
   }
 
   async function close() {
     if (pruneTimer) clearInterval(pruneTimer);
+    await live.close();
+    await native.close();
     for (const ws of [...uiClients, ...internalClients]) {
       try {
         ws.close(1001, 'server_shutdown');
@@ -497,12 +591,20 @@ function createNeroServer({
     keyPool,
     memory,
     telemetry,
+    persona,
+    tools,
+    brain,
+    live,
+    native,
     logger: log,
     sessionToken,
     internalToken,
     emergencyStop,
     start,
     close,
+    get modelCheckPromise() {
+      return modelCheckPromise;
+    },
     get port() {
       return boundPort;
     },

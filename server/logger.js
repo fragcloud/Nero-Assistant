@@ -42,7 +42,7 @@ function createLogger({
   actionsPath = paths.ACTIONS_LOG_PATH,
   level = process.env.NERO_LOG_LEVEL || process.env.LOG_LEVEL || 'info',
   scope = 'nero',
-  echo = true,
+  echo = process.env.NERO_ECHO_LOGS !== '0',
 } = {}) {
   const threshold = LEVELS[String(level).toLowerCase()] ?? LEVELS.info;
   fs.mkdirSync(logDir, { recursive: true });

@@ -67,6 +67,7 @@
   function connect() {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
     socket = new WebSocket(`${scheme}://${location.host}/ws`);
+    socket.binaryType = 'arraybuffer';
 
     socket.addEventListener('open', () => {
       setConn('handshake', 'idle');
@@ -74,6 +75,17 @@
     });
 
     socket.addEventListener('message', (event) => {
+      if (event.data instanceof ArrayBuffer) {
+        const view = new DataView(event.data);
+        if (event.data.byteLength >= 4) {
+          const hLen = view.getUint32(0, false);
+          if (4 + hLen <= event.data.byteLength) {
+            const header = JSON.parse(new TextDecoder().decode(new Uint8Array(event.data, 4, hLen)));
+            push(header.kind || 'binary', { bytes: event.data.byteLength - 4 - hLen, rate: header.rate });
+          }
+        }
+        return;
+      }
       const msg = JSON.parse(event.data);
       push(msg.type, msg);
       if (msg.type === 'state') {

@@ -12,6 +12,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const WebSocket = require('ws');
 const paths = require('../server/paths');
+const { decodeBinaryFrame, encodeBinaryFrame } = require('../server/events');
 
 function loadRuntime() {
   const candidates = [paths.RUNTIME_PATH, path.join(paths.ROOT, 'runtime.json')];
@@ -46,7 +47,16 @@ function main() {
     ws.send(JSON.stringify({ type: 'hello', session: runtime.session_token, clientVersion: 'dev-client' }));
   });
 
-  ws.on('message', (data) => {
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) {
+      const decoded = decodeBinaryFrame(data);
+      if (decoded.ok) {
+        print('←', `[binary ${decoded.header.kind} rate=${decoded.header.rate} bytes=${decoded.payload.length}]`);
+      } else {
+        print('←', `(malformed binary frame, ${data.length} bytes: ${decoded.reason})`);
+      }
+      return;
+    }
     let message;
     try {
       message = JSON.parse(data.toString());
@@ -88,8 +98,17 @@ function main() {
       case 'silent':
         send({ type: 'set_silent_mode', value: rest[0] === 'on' });
         break;
+      case 'interrupt':
+        send({ type: 'interrupt' });
+        break;
+      case 'dictate-test': {
+        // Sends 0.2s of silent 16kHz PCM16 tagged `target: "dictate", eof: true` to exercise dictation pipeline.
+        const pcm = Buffer.alloc(16000 * 2 * 0.2);
+        ws.send(encodeBinaryFrame({ kind: 'audio_in', rate: 16000, target: 'dictate', eof: true }, pcm), { binary: true });
+        break;
+      }
       case 'help':
-        console.log('text <msg> | confirm <id> <nonce> approve|reject | stop | silent on|off | quit');
+        console.log('text <msg> | confirm <id> <nonce> approve|reject | interrupt | dictate-test | stop | silent on|off | quit');
         break;
       case 'quit':
       case 'exit':

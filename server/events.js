@@ -219,6 +219,68 @@ function createEventBus({ log = () => {} } = {}) {
   };
 }
 
+const MAX_BINARY_HEADER_BYTES = 64 * 1024;
+const MAX_AUDIO_CHUNK_BYTES = 512 * 1024;
+
+/**
+ * Pack a binary WS frame per INTERFACES.md §2:
+ * `[4-byte big-endian header length][JSON header][payload bytes]`.
+ * @param {object} header
+ * @param {Buffer|Uint8Array} payload
+ * @returns {Buffer}
+ */
+function encodeBinaryFrame(header, payload) {
+  const headerBytes = Buffer.from(JSON.stringify(header || {}), 'utf8');
+  const bodyBytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload || []);
+  const frame = Buffer.allocUnsafe(4 + headerBytes.length + bodyBytes.length);
+  frame.writeUInt32BE(headerBytes.length, 0);
+  headerBytes.copy(frame, 4);
+  bodyBytes.copy(frame, 4 + headerBytes.length);
+  return frame;
+}
+
+/**
+ * Unpack a binary WS frame. Never throws on malformed wire input.
+ * @param {Buffer|ArrayBuffer|Buffer[]} raw
+ * @returns {{ok: boolean, header?: object, payload?: Buffer, reason?: string}}
+ */
+function decodeBinaryFrame(raw) {
+  let buf;
+  if (Buffer.isBuffer(raw)) buf = raw;
+  else if (Array.isArray(raw)) buf = Buffer.concat(raw);
+  else if (raw instanceof ArrayBuffer) buf = Buffer.from(raw);
+  else if (ArrayBuffer.isView(raw)) buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  else return { ok: false, reason: 'not_buffer' };
+
+  if (buf.length < 4) return { ok: false, reason: 'frame_too_short' };
+  const headerLen = buf.readUInt32BE(0);
+  if (headerLen === 0 || headerLen > MAX_BINARY_HEADER_BYTES || 4 + headerLen > buf.length) {
+    return { ok: false, reason: 'bad_header_length' };
+  }
+  let header;
+  try {
+    header = JSON.parse(buf.subarray(4, 4 + headerLen).toString('utf8'));
+  } catch {
+    return { ok: false, reason: 'bad_header_json' };
+  }
+  if (!isObj(header) || !isStr(header.kind)) return { ok: false, reason: 'invalid_header' };
+  const payload = buf.subarray(4 + headerLen);
+  return { ok: true, header, payload };
+}
+
+/** Validate UI -> Server `audio_in` binary frame header and payload size. */
+function validateAudioInFrame(header, payload) {
+  if (!isObj(header) || header.kind !== 'audio_in') return { ok: false, reason: 'expected_audio_in' };
+  if (!isNum(header.rate) || header.rate <= 0) return { ok: false, reason: 'invalid_rate' };
+  if (header.target !== undefined && !oneOf(header.target, ['live', 'dictate'])) {
+    return { ok: false, reason: 'invalid_target' };
+  }
+  if (!Buffer.isBuffer(payload) || payload.length === 0 || payload.length > MAX_AUDIO_CHUNK_BYTES) {
+    return { ok: false, reason: 'invalid_audio_payload' };
+  }
+  return { ok: true };
+}
+
 module.exports = {
   STATES,
   MODES,
@@ -226,4 +288,7 @@ module.exports = {
   SCHEMAS,
   validateEvent,
   createEventBus,
+  encodeBinaryFrame,
+  decodeBinaryFrame,
+  validateAudioInFrame,
 };

@@ -13,13 +13,27 @@ const paths = require('./paths');
 
 const CURRENT_CONFIG_VERSION = 1;
 
+function readTemplateModels() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(paths.CONFIG_TEMPLATE, 'utf8'));
+    return {
+      liveModel: String(raw?.live?.model || ''),
+      brainGeminiModel: String(raw?.brain?.gemini_model || ''),
+    };
+  } catch {
+    return { liveModel: '', brainGeminiModel: '' };
+  }
+}
+
+const TEMPLATE_MODELS = readTemplateModels();
+
 const DEFAULT_CONFIG = Object.freeze({
   config_version: CURRENT_CONFIG_VERSION,
   server: { port: 4817 },
   assistant: { name: 'Nero', language: 'auto' },
   owner: { nickname: 'User', timezone: 'auto' },
   live: {
-    model: 'gemini-3.8-live',
+    model: TEMPLATE_MODELS.liveModel,
     voice: 'Achernar',
     idle_hibernate_ms: 90000,
     listen_mode: 'ptt',
@@ -29,7 +43,7 @@ const DEFAULT_CONFIG = Object.freeze({
   brain: {
     provider: 'gemini',
     routing: 'manual',
-    gemini_model: 'gemini-4-hydrogen',
+    gemini_model: TEMPLATE_MODELS.brainGeminiModel,
     custom: { enabled: false, base_url: '', model: '', vision_verified: false, screen_consent: false },
     timeout_ms: 60000,
   },
