@@ -1,0 +1,168 @@
+'use strict';
+
+/**
+ * Idempotent installer (Session 1 §7).
+ *
+ * 1. Warns loudly on a Node version where better-sqlite3 prebuilds may be missing.
+ * 2. Creates ~/.nero (+ templates) and auto-generates NERO_WEBHOOK_TOKEN.
+ * 3. Installs pinned npm deps into ./node_modules.
+ * 4. Creates ./.venv and installs native/requirements.txt (never `sounddevice`).
+ *
+ * Flags: --force (reinstall npm + pip), --skip-python.
+ */
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const dotenv = require('dotenv');
+
+const paths = require('../server/paths');
+const { writeEnvFile } = require('../server/keys');
+
+const ROOT = paths.ROOT;
+const VENV_DIR = path.join(ROOT, '.venv');
+const REQUIREMENTS = path.join(ROOT, 'native', 'requirements.txt');
+
+const flags = new Set(process.argv.slice(2));
+
+function info(message) {
+  console.log(`[setup] ${message}`);
+}
+
+function warn(message) {
+  console.warn(`[setup] WARNING: ${message}`);
+}
+
+function checkNodeVersion() {
+  const [majorRaw, minor, patch] = process.versions.node.split('.');
+  const major = Number(majorRaw);
+  info(`Node ${process.versions.node} (${process.platform}/${process.arch})`);
+  if (major < 22) {
+    warn(`Node ${major} is too old: better-sqlite3 13 needs Node >= 22. Install Node 22 or 24 LTS.`);
+  } else if (major % 2 !== 0) {
+    warn(
+      `Node ${major} is an odd (non-LTS) release. better-sqlite3 prebuilds may be missing, ` +
+        'and a source build would need Visual Studio C++ Build Tools. Node 22/24 LTS is recommended.',
+    );
+  }
+  if (minor && patch) info(`native module ABI ${process.versions.modules}`);
+}
+
+function seedHome() {
+  const seeded = paths.ensureHome();
+  info(`home: ${paths.NERO_HOME}`);
+  if (seeded.config) info('seeded config.json from nero.config.example.json');
+  if (seeded.env) info('seeded .env from .env.example');
+}
+
+function ensureWebhookToken() {
+  let current = {};
+  try {
+    current = dotenv.parse(fs.readFileSync(paths.ENV_PATH, 'utf8'));
+  } catch {
+    current = {};
+  }
+  if (current.NERO_WEBHOOK_TOKEN && current.NERO_WEBHOOK_TOKEN.trim()) {
+    info('NERO_WEBHOOK_TOKEN already set');
+    return;
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  writeEnvFile(paths.ENV_PATH, { NERO_WEBHOOK_TOKEN: token });
+  info(`generated NERO_WEBHOOK_TOKEN (${token.slice(0, 8)}…, stored in ${paths.ENV_PATH})`);
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    cwd: ROOT,
+    stdio: 'inherit',
+    ...options,
+  });
+  return result.status === 0;
+}
+
+function installNodeDeps() {
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const hasModules = fs.existsSync(path.join(ROOT, 'node_modules'));
+  if (hasModules && !flags.has('--force')) {
+    info('node_modules present, skipping npm install (use --force to reinstall)');
+    return true;
+  }
+  const hasLock = fs.existsSync(path.join(ROOT, 'package-lock.json'));
+  const args = [hasLock ? 'ci' : 'install', '--no-audit', '--no-fund'];
+  info(`running npm ${args[0]}…`);
+  // Windows needs a shell to execute npm.cmd.
+  if (!run(npm, args, { shell: process.platform === 'win32' })) {
+    warn('npm install failed. Fix the error above and re-run `node scripts/setup.js --force`.');
+    return false;
+  }
+  return true;
+}
+
+function findSystemPython() {
+  const candidates = process.platform === 'win32' ? ['py.exe', 'python.exe'] : ['python3', 'python'];
+  for (const candidate of candidates) {
+    const check = spawnSync(candidate, ['--version'], { stdio: 'ignore' });
+    if (check.status === 0) return candidate;
+  }
+  return null;
+}
+
+function installPythonDeps() {
+  if (flags.has('--skip-python')) {
+    info('--skip-python: not touching .venv');
+    return true;
+  }
+  if (!fs.existsSync(REQUIREMENTS)) {
+    warn(`missing ${REQUIREMENTS}; skipping .venv`);
+    return false;
+  }
+  let python = paths.resolvePythonBin();
+  if (!python) {
+    const systemPython = findSystemPython();
+    if (!systemPython) {
+      warn('Python 3 not found on PATH. Install it, then re-run: node scripts/setup.js --force');
+      return false;
+    }
+    info(`creating .venv with ${systemPython}…`);
+    if (!run(systemPython, ['-m', 'venv', VENV_DIR])) {
+      warn('could not create .venv');
+      return false;
+    }
+    python = paths.resolvePythonBin();
+  }
+  if (!python) {
+    warn('could not resolve .venv/Scripts/python.exe');
+    return false;
+  }
+  info('installing pinned Python requirements…');
+  const args = ['-m', 'pip', 'install', '--disable-pip-version-check', '-r', REQUIREMENTS];
+  if (flags.has('--force')) args.push('--upgrade');
+  if (!run(python, args)) {
+    warn('pip install failed (native helpers are only needed from session 2b).');
+    return false;
+  }
+  return true;
+}
+
+function main() {
+  info('NERO 3.1 setup');
+  checkNodeVersion();
+  seedHome();
+  ensureWebhookToken();
+  const npmOk = installNodeDeps();
+  const pyOk = installPythonDeps();
+
+  info('');
+  info(`config:      ${paths.CONFIG_PATH}`);
+  info(`env:         ${paths.ENV_PATH}`);
+  info(`database:    ${paths.DB_PATH}`);
+  info(`runtime:     ${paths.RUNTIME_PATH}`);
+  info(`npm deps:    ${npmOk ? 'ok' : 'FAILED'}`);
+  info(`python deps: ${pyOk ? 'ok' : 'skipped/failed (needed from session 2b)'}`);
+  info('');
+  info('Next: add GEMINI_API_KEY_1 to ~/.nero/.env (optional for S1), then run `npm start`.');
+  if (!npmOk) process.exitCode = 1;
+}
+
+main();

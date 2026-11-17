@@ -1,0 +1,9 @@
+# Native helper dependencies (installed into ./.venv by scripts/setup.js).
+# No audio libraries: mic capture is browser-only (D2).
+pynput==1.8.2
+websockets==17.4
+mss==10.2.0
+Pillow==13.0.0
+numpy==2.5.5
+psutil==7.2.2
+pyperclip==1.11.0

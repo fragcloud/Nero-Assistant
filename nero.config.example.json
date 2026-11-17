@@ -1,0 +1,46 @@
+{
+  "config_version": 1,
+  "server": { "port": 4817 },
+  "assistant": { "name": "Nero", "language": "auto" },
+  "owner": { "nickname": "User", "timezone": "auto" },
+  "live": {
+    "model": "gemini-3.8-live",
+    "voice": "Achernar",
+    "idle_hibernate_ms": 90000,
+    "listen_mode": "ptt",
+    "silent_mode": false,
+    "delta_memory": false
+  },
+  "brain": {
+    "provider": "gemini",
+    "routing": "manual",
+    "gemini_model": "gemini-4-hydrogen",
+    "custom": { "enabled": false, "base_url": "", "model": "", "vision_verified": false, "screen_consent": false },
+    "timeout_ms": 60000
+  },
+  "screen_share": {
+    "enabled": false, "capture_scope": "monitor",
+    "local_fps": 5, "live_max_fps": 2, "max_width": 1280, "full_max_width": 2560,
+    "jpeg_quality": 75, "diff_threshold": 0.015, "settle_ms": 300,
+    "privacy": {
+      "process_blacklist": ["1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe"],
+      "title_patterns": ["InPrivate", "Incognito", "Private Browsing", "Private Window", "Penyamaran"]
+    }
+  },
+  "audio": { "input_device_id": "default", "output_device_id": "default", "mic_sensitivity": 0.02, "hangover_ms": 250, "preroll_ms": 300 },
+  "hotkeys": { "ptt": "F8", "dictate": "Alt+F8", "interrupt": "Ctrl+F8", "emergency": "Ctrl+Shift+F8" },
+  "dictation": { "enabled": true, "strip_fillers": true },
+  "autonomy": { "mode": "assisted" },
+  "privacy": {
+    "observer_enabled": true,
+    "store_window_titles": false,
+    "redact_sensitive_context": true,
+    "activity_retention_days": 60,
+    "timeline_retention_days": 90,
+    "telemetry_retention_days": 30
+  },
+  "miner": { "auto_apply": false, "max_calls_per_day": 2 },
+  "skills": { "enabled": [] },
+  "mcp": { "enabled": true },
+  "apps": {}
+}

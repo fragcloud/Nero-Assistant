@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NERO — Session 1 bench</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="bar">
+        <h1>NERO <span class="ver">3.1</span></h1>
+        <span id="conn" class="pill pill--idle">connecting…</span>
+      </header>
+
+      <section class="panel">
+        <h2>Runtime</h2>
+        <dl id="runtime" class="grid">
+          <dt>Mode</dt><dd id="rt-mode">—</dd>
+          <dt>Keys</dt><dd id="rt-keys">—</dd>
+          <dt>State</dt><dd id="rt-state">idle</dd>
+          <dt>Silent mode</dt><dd id="rt-silent">—</dd>
+        </dl>
+        <div class="actions">
+          <button id="btn-silent" type="button">Toggle silent mode</button>
+          <button id="btn-stop" type="button" class="danger">Emergency stop</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Event stream</h2>
+        <ol id="log" class="log" aria-live="polite"></ol>
+      </section>
+    </main>
+    <script>
+      window.__NERO_SESSION__ = '__NERO_SESSION__';
+    </script>
+    <script src="/app.js"></script>
+  </body>
+</html>
