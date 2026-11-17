@@ -96,6 +96,36 @@ const migrations = [
       `);
     },
   },
+  {
+    version: 2,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS allow_rules (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          tool        TEXT NOT NULL,
+          arg_pattern TEXT NOT NULL DEFAULT '*',
+          created_at  TEXT NOT NULL,
+          revoked_at  TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_allow_rules_tool ON allow_rules(tool, revoked_at);
+
+        CREATE TABLE IF NOT EXISTS mcp_servers (
+          id                INTEGER PRIMARY KEY AUTOINCREMENT,
+          name              TEXT NOT NULL UNIQUE,
+          transport         TEXT NOT NULL,
+          command_or_url    TEXT NOT NULL,
+          args_json         TEXT NOT NULL DEFAULT '[]',
+          env_keys_json     TEXT NOT NULL DEFAULT '[]',
+          enabled           INTEGER NOT NULL DEFAULT 0,
+          sha256_or_version TEXT,
+          created_at        TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_mcp_servers_enabled ON mcp_servers(enabled);
+      `);
+    },
+  },
 ];
 
 /**

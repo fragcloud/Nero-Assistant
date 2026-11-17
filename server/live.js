@@ -207,8 +207,9 @@ function createLiveGateway({
   let outputTranscriptId = null;
   let outputTranscriptText = '';
 
-  // Active tool calls (`callId -> AbortController`)
+  // Active tool calls (`callId -> AbortController`) and turn-scoped taint tracker
   const pendingToolCalls = new Map();
+  let currentTurnTainted = false;
 
   // Single-writer queues: `immediateQueue` runs in strict FIFO; `deferredContextQueue`
   // holds context/delta-memory updates until `state !== 'talking'`.
@@ -356,6 +357,14 @@ function createLiveGateway({
       case 'audio_end':
         await activeSession.sendRealtimeInput({ audioStreamEnd: true });
         break;
+      case 'video':
+        await activeSession.sendRealtimeInput({
+          video: {
+            data: item.jpeg.toString('base64'),
+            mimeType: 'image/jpeg',
+          },
+        });
+        break;
       case 'client_turn':
         await activeSession.sendClientContent({
           turns: [{ role: 'user', parts: [{ text: scrub(item.text) }] }],
@@ -464,6 +473,12 @@ function createLiveGateway({
 
       const decl = tools.getTool?.(name);
       const isConsultBrainFallback = name === 'consult_brain' && !capabilities.nonBlocking;
+      const callCtx = {
+        origin: 'user',
+        tainted: currentTurnTainted,
+        callId,
+        signal: controller.signal,
+      };
 
       if (isConsultBrainFallback) {
         // Fallback when Live model doesn't support Behavior.NON_BLOCKING (§6.5):
@@ -480,8 +495,9 @@ function createLiveGateway({
         });
 
         tools
-          .execute(name, args, { origin: 'user', callId, signal: controller.signal })
+          .execute(name, args, callCtx)
           .then((result) => {
+            if (callCtx.tainted) currentTurnTainted = true;
             const summary = scrub(result?.summary || JSON.stringify(result));
             enqueueDeferredContext(
               `[Deep Brain result ready — summarize concisely for the user]\n${summary}`,
@@ -489,6 +505,7 @@ function createLiveGateway({
             );
           })
           .catch((err) => {
+            if (callCtx.tainted) currentTurnTainted = true;
             if (!controller.signal.aborted) {
               enqueueDeferredContext(`[Deep Brain error: ${scrub(err.message)}]`, { turnComplete: true });
             }
@@ -502,8 +519,9 @@ function createLiveGateway({
 
       // Standard or native NON_BLOCKING execution
       tools
-        .execute(name, args, { origin: 'user', callId, signal: controller.signal })
+        .execute(name, args, callCtx)
         .then((output) => {
+          if (callCtx.tainted) currentTurnTainted = true;
           const responseObj = {
             id: callId,
             name,
@@ -513,6 +531,7 @@ function createLiveGateway({
           enqueueImmediate({ kind: 'tool_response', responses: [responseObj] });
         })
         .catch((err) => {
+          if (callCtx.tainted) currentTurnTainted = true;
           if (controller.signal.aborted) return;
           const responseObj = {
             id: callId,
@@ -992,6 +1011,7 @@ function createLiveGateway({
     const transcriptId = crypto.randomUUID();
 
     if (origin === 'user') {
+      currentTurnTainted = false;
       emit('transcript', { id: transcriptId, role: 'user', text: clean, final: true });
       memory?.appendTimeline({ role: 'user', text: clean });
       maybeQueueDeltaMemory(clean);
@@ -1171,6 +1191,18 @@ function createLiveGateway({
     }
   }
 
+  function handleVideoFrame(jpegPayload) {
+    if (!session || stopped) return false;
+    const jpeg = Buffer.isBuffer(jpegPayload) ? jpegPayload : Buffer.from(jpegPayload || []);
+    if (jpeg.length === 0) return false;
+    // Keep at most one unsent video frame in the immediate queue (never buffer frame history).
+    for (let i = immediateQueue.length - 1; i >= 0; i -= 1) {
+      if (immediateQueue[i].kind === 'video') immediateQueue.splice(i, 1);
+    }
+    enqueueImmediate({ kind: 'video', jpeg });
+    return true;
+  }
+
   function setSilentMode(enabled) {
     const value = Boolean(enabled);
     emit('silent_mode', { enabled: value });
@@ -1249,6 +1281,7 @@ function createLiveGateway({
     hibernate,
     sendText,
     handleAudioIn,
+    handleVideoFrame,
     endAudioStream,
     startDictation,
     finishDictation,

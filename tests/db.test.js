@@ -9,17 +9,17 @@ const Database = require('better-sqlite3');
 
 const { openDatabase, migrate, migrations } = require('../server/db');
 
-test('a fresh database reaches user_version 1 and has every v1 table', () => {
+test('a fresh database reaches user_version 2 and has every v1 + v2 table', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nero-db-'));
   const db = openDatabase(path.join(dir, 'nero.db'));
   try {
-    assert.equal(db.pragma('user_version', { simple: true }), 1);
+    assert.equal(db.pragma('user_version', { simple: true }), 2);
     assert.equal(db.pragma('journal_mode', { simple: true }), 'wal');
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name")
       .all()
       .map((row) => row.name);
-    for (const expected of ['memories', 'memories_fts', 'timeline', 'telemetry', 'meta']) {
+    for (const expected of ['memories', 'memories_fts', 'timeline', 'telemetry', 'meta', 'allow_rules', 'mcp_servers']) {
       assert.ok(tables.includes(expected), `missing table ${expected}`);
     }
   } finally {
@@ -32,7 +32,7 @@ test('migrations are idempotent (running twice is a no-op)', () => {
   try {
     const second = migrate(db);
     assert.deepEqual(second.applied, []);
-    assert.equal(second.to, 1);
+    assert.equal(second.to, 2);
 
     const third = migrate(db);
     assert.deepEqual(third.applied, []);
@@ -42,13 +42,13 @@ test('migrations are idempotent (running twice is a no-op)', () => {
   }
 });
 
-test('a raw v0 database is migrated to v1', () => {
+test('a raw v0 database is migrated cleanly through v1 and v2', () => {
   const db = new Database(':memory:');
   try {
     assert.equal(db.pragma('user_version', { simple: true }), 0);
     const result = migrate(db);
-    assert.deepEqual(result.applied, [1]);
-    assert.equal(result.to, 1);
+    assert.deepEqual(result.applied, [1, 2]);
+    assert.equal(result.to, 2);
   } finally {
     db.close();
   }

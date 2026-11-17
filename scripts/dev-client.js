@@ -90,7 +90,16 @@ function main() {
         send({ type: 'text', text: rest.join(' ') });
         break;
       case 'confirm':
-        send({ type: 'confirm_response', id: rest[0], nonce: rest[1], decision: rest[2] === 'reject' ? 'reject' : 'approve' });
+        send({
+          type: 'confirm_response',
+          id: rest[0],
+          nonce: rest[1],
+          decision: rest[2] === 'reject' ? 'reject' : 'approve',
+          ...(rest[3] === 'allow' ? { allowRule: true } : {}),
+        });
+        break;
+      case 'screen':
+        send({ type: 'toggle_screen_share', value: rest[0] === 'on' });
         break;
       case 'stop':
         send({ type: 'emergency_stop' });
@@ -108,7 +117,9 @@ function main() {
         break;
       }
       case 'help':
-        console.log('text <msg> | confirm <id> <nonce> approve|reject | interrupt | dictate-test | stop | silent on|off | quit');
+        console.log(
+          'text <msg> | confirm <id> <nonce> approve|reject [allow] | screen on|off | interrupt | dictate-test | stop | silent on|off | quit',
+        );
         break;
       case 'quit':
       case 'exit':

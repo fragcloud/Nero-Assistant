@@ -80,7 +80,7 @@ test('persona static prompt uses final S3 signature, embeds M1 memories, and scr
   assert.ok(!prompt.includes(FAKE_SECRET), 'secret must not leak into system instruction');
 });
 
-test('non-readOnly OS tools are blocked with gate_not_ready while gate is a stub', async () => {
+test('non-readOnly R2/R3 OS tools are denied by gate when no UI client is connected', async () => {
   const { db, registry, events, actionsPath } = makeHarness();
   try {
     registry.registerTool({
@@ -93,31 +93,30 @@ test('non-readOnly OS tools are blocked with gate_not_ready while gate is a stub
       handler: async () => ({ stdout: 'should never run' }),
     });
 
-    // Even a hypothetical tier-1 non-readOnly tool outside the memory mutator set must fail closed.
     registry.registerTool({
-      name: 'window_close_unsafe',
+      name: 'window_close_r2',
       description: 'Close active window.',
       parameters: { type: 'object', properties: {} },
       readOnly: false,
       untrustedOutput: false,
-      tier: () => 1,
+      tier: () => 2,
       handler: async () => ({ closed: true }),
     });
 
     await assert.rejects(
-      () => registry.execute('system_exec', { command: 'whoami' }, { origin: 'user' }),
-      (err) => err.code === 'gate_not_ready' && err.message === 'gate_not_ready',
+      () => registry.execute('system_exec', { command: 'mkdir demo' }, { origin: 'user' }),
+      (err) => err.code === 'GATE_DENIED' && err.message === 'no_ui_client',
     );
 
     await assert.rejects(
-      () => registry.execute('window_close_unsafe', {}, { origin: 'user' }),
-      (err) => err.code === 'gate_not_ready',
+      () => registry.execute('window_close_r2', {}, { origin: 'user' }),
+      (err) => err.code === 'GATE_DENIED' && err.message === 'no_ui_client',
     );
 
     const toolEnds = events.filter((e) => e.type === 'tool_end');
     assert.equal(toolEnds.length, 2);
     assert.equal(toolEnds[0].payload.status, 'rejected');
-    assert.equal(toolEnds[0].payload.error, 'gate_not_ready');
+    assert.equal(toolEnds[0].payload.error, 'no_ui_client');
 
     const auditLines = fs
       .readFileSync(actionsPath, 'utf8')

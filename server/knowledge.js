@@ -112,7 +112,7 @@ const ENUMS = {
   'live.listen_mode': ['ptt', 'open_mic', 'dictate'],
   'autonomy.mode': ['passive', 'assisted', 'autonomous'],
   'assistant.language': ['auto', 'id', 'en'],
-  'screen_share.capture_scope': ['monitor', 'window'],
+  'screen_share.capture_scope': ['monitor', 'window', 'foreground_window'],
 };
 
 const BOOLEANS = [

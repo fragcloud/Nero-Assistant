@@ -392,7 +392,7 @@ function createKeyPool({
   function saveEnvKeys(patch = {}) {
     const writable = {};
     for (const [key, value] of Object.entries(patch)) {
-      if (!/^(GEMINI_API_KEY_[1-5]|GEMINI_API_KEYS|CUSTOM_LLM_API_KEY|NERO_WEBHOOK_TOKEN)$/.test(key)) continue;
+      if (!/^(GEMINI_API_KEY_[1-5]|GEMINI_API_KEYS|CUSTOM_LLM_API_KEY|NERO_WEBHOOK_TOKEN|MCP_[A-Z0-9_]{1,64})$/.test(key)) continue;
       writable[key] = String(value ?? '');
       process.env[key] = writable[key];
     }
