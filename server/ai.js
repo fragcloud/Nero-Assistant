@@ -530,6 +530,7 @@ function createBrain({
   fetchFn = globalThis.fetch,
   envPath = paths.ENV_PATH,
   env = process.env,
+  configStore = null,
 } = {}) {
   const log = logger || getLogger().child('brain');
 
@@ -905,7 +906,7 @@ function createBrain({
     classifyQueryComplexity,
     selectBrainRoute,
     testCustomBrainConnection: (cfgOverride, opts = {}) =>
-      testCustomBrainConnection(cfgOverride || getConfig(), { fetchFn, envPath, env, ...opts }),
+      testCustomBrainConnection(cfgOverride || getConfig(), { fetchFn, envPath, env, configStore, ...opts }),
     checkConfiguredModels: (opts = {}) =>
       checkConfiguredModels({ config: getConfig(), keyPool, emit, log, ...opts }),
   };

@@ -89,6 +89,7 @@ function createNeroServer({
   startBackgroundJobs = true,
   onPauseTriggers = null,
   listModelsFn = null,
+  onShutdown = null,
 } = {}) {
   paths.ensureHome();
   paths.ensureDir(paths.LOGS_DIR);
@@ -168,6 +169,7 @@ function createNeroServer({
     emit: bus.emit,
     logger: log.child('brain'),
     envPath,
+    configStore: store,
     ...brainOptions,
   });
 
@@ -434,6 +436,20 @@ function createNeroServer({
       api_keys: keyPool.getKeyStatusSummary(),
       secrets,
       mode: keyPool.hasKeys() ? 'ready' : 'onboarding',
+      runtime: {
+        state: live.getState(),
+        muted: live.isMuted(),
+        silent_mode: Boolean(cfg.live.silent_mode),
+        listen_mode: cfg.live.listen_mode,
+        autonomy: cfg.autonomy.mode,
+        mode: persona.getMode(),
+        mode_source: persona.getManualOverride() ? 'manual' : 'auto',
+        screen_share: native.getScreenShareState?.() || {
+          enabled: Boolean(cfg.screen_share.enabled),
+          streaming: false,
+          paused: null,
+        },
+      },
     };
   }
 
@@ -487,10 +503,11 @@ function createNeroServer({
 
   api.get('/memories', (req, res) => {
     const { query, category, status, pinned } = req.query;
+    const statusFilter = status === 'all' ? '' : status || 'active';
     const memories = memory.listMemories({
       query,
       category: category || undefined,
-      status: status || 'active',
+      status: statusFilter,
       pinned: pinned === undefined ? undefined : pinned === 'true',
       limit: toInt(req.query.limit, 50),
       offset: toInt(req.query.offset, 0),
@@ -530,6 +547,16 @@ function createNeroServer({
   api.get('/telemetry', (req, res) => {
     const days = Math.min(90, Math.max(1, toInt(req.query.days, 7)));
     res.json({ summary: telemetry.getSummary({ days }), keys: keyPool.getKeyStatusSummary() });
+  });
+
+  // ---- Brain: one-shot vision capability check for a custom OpenAI-compatible endpoint ----
+  api.post('/brain/test-vision', async (req, res) => {
+    try {
+      const result = await brain.testCustomBrainConnection(undefined, { configStore: store });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, visionVerified: false, error: err.message });
+    }
   });
 
   api.post('/data/wipe', (req, res) => {
@@ -690,7 +717,20 @@ function createNeroServer({
 
   // ---- MCP Servers (`/api/mcp` — UI session-authenticated only) ----
   api.get('/mcp', (req, res) => {
-    res.json({ enabled: store.loadConfig().mcp.enabled, servers: mcp.listServers() });
+    const servers = mcp.listServers().map((server) => ({
+      ...server,
+      toolDetails: (server.tools || []).map((name) => {
+        const tool = tools.getTool(name);
+        let tier = 2;
+        try {
+          if (tool && typeof tool.tier === 'function') tier = tool.tier({}, { origin: 'user', tainted: false });
+        } catch {
+          tier = 2;
+        }
+        return { name, tier: Math.min(3, Math.max(2, Number(tier) || 2)) };
+      }),
+    }));
+    res.json({ enabled: store.loadConfig().mcp.enabled, servers });
   });
 
   api.post('/mcp', async (req, res) => {
@@ -731,7 +771,7 @@ function createNeroServer({
       res.status(503).send('public/index.html missing');
       return;
     }
-    const html = fs.readFileSync(file, 'utf8').replaceAll('__NERO_SESSION__', sessionToken);
+    const html = fs.readFileSync(file, 'utf8').replaceAll('__NERO_SESSION_TOKEN__', sessionToken);
     res.type('html').send(html);
   });
   app.use(express.static(PUBLIC_DIR, { index: false }));
@@ -832,6 +872,22 @@ function createNeroServer({
           clearTimeout(authTimer);
           uiClients.add(ws);
           send(ws, 'state', { state: live.getState() });
+          const snapshot = store.loadConfig();
+          send(ws, 'silent_mode', { enabled: Boolean(snapshot.live.silent_mode) });
+          send(ws, 'autonomy', { mode: snapshot.autonomy.mode });
+          send(ws, 'mode', {
+            mode: persona.getMode(),
+            source: persona.getManualOverride() ? 'manual' : 'auto',
+          });
+          const screenShare = native.getScreenShareState?.() || {
+            enabled: Boolean(snapshot.screen_share.enabled),
+            streaming: false,
+          };
+          send(ws, 'screen_share', {
+            enabled: Boolean(screenShare.enabled),
+            streaming: Boolean(screenShare.streaming),
+            ...(screenShare.paused ? { paused: screenShare.paused } : {}),
+          });
           return;
         }
         send(ws, 'error', { code: 'unauthorized', message: 'hello with a valid session token is required' });
@@ -849,6 +905,86 @@ function createNeroServer({
     });
   });
 
+  function traySnapshot() {
+    const cfg = store.loadConfig();
+    const screen = native.getScreenShareState?.() || {
+      enabled: Boolean(cfg.screen_share.enabled),
+      streaming: false,
+    };
+    return {
+      type: 'tray_state',
+      state: live.getState(),
+      silent_mode: Boolean(cfg.live.silent_mode),
+      listen_mode: cfg.live.listen_mode,
+      autonomy: cfg.autonomy.mode,
+      muted: live.isMuted(),
+      screen_share: {
+        enabled: Boolean(screen.enabled),
+        streaming: Boolean(screen.streaming),
+        ...(screen.paused ? { paused: screen.paused } : {}),
+      },
+      assistant: cfg.assistant.name,
+    };
+  }
+
+  function replyInternal(ws, payload) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+  }
+
+  async function handleTrayCommand(ws, message) {
+    const command = String(message.command || '');
+    try {
+      switch (command) {
+        case 'get_state':
+          replyInternal(ws, traySnapshot());
+          return;
+        case 'set_silent_mode': {
+          const enabled = Boolean(message.value);
+          store.saveConfig({ live: { silent_mode: enabled } });
+          live.setSilentMode(enabled);
+          replyInternal(ws, traySnapshot());
+          return;
+        }
+        case 'toggle_silent_mode': {
+          const enabled = !store.loadConfig().live.silent_mode;
+          store.saveConfig({ live: { silent_mode: enabled } });
+          live.setSilentMode(enabled);
+          replyInternal(ws, traySnapshot());
+          return;
+        }
+        case 'set_mute': {
+          const muted = message.value === undefined ? !live.isMuted() : Boolean(message.value);
+          live.setMute(muted);
+          replyInternal(ws, traySnapshot());
+          return;
+        }
+        case 'toggle_screen_share': {
+          const enabled = !store.loadConfig().screen_share.enabled;
+          store.saveConfig({ screen_share: { enabled } });
+          await native.setScreenShare(enabled);
+          replyInternal(ws, traySnapshot());
+          return;
+        }
+        case 'emergency_stop':
+          await emergencyStop('tray');
+          replyInternal(ws, traySnapshot());
+          return;
+        case 'quit':
+          replyInternal(ws, { type: 'tray_ack', command: 'quit' });
+          if (typeof onShutdown === 'function') {
+            await onShutdown('tray');
+          } else {
+            replyInternal(ws, { type: 'tray_error', error: 'shutdown_unavailable' });
+          }
+          return;
+        default:
+          replyInternal(ws, { type: 'tray_error', error: `unknown_command:${command}` });
+      }
+    } catch (err) {
+      replyInternal(ws, { type: 'tray_error', error: String(err?.message || 'tray_command_failed') });
+    }
+  }
+
   internalWss.on('connection', (ws, req) => {
     let token = '';
     try {
@@ -862,8 +998,35 @@ function createNeroServer({
       return;
     }
     internalClients.add(ws);
+
+    // `/internal` is shared by the Python helper and the Tauri tray. Only the
+    // `hello { role: "native" }` handshake claims the single native bridge slot.
+    let nativeBound = false;
+    const onMessage = (data, isBinary) => {
+      if (isBinary) {
+        // Native frames are only accepted after the native hello handshake.
+        return;
+      }
+      let message;
+      try {
+        message = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      if (!message || typeof message !== 'object') return;
+      if (!nativeBound && message.type === 'hello' && message.role === 'native' && typeof native.attachSocket === 'function') {
+        nativeBound = true;
+        ws.off('message', onMessage);
+        native.attachSocket(ws, { handshake: message });
+        return;
+      }
+      if (message.type === 'tray_command') {
+        void handleTrayCommand(ws, message);
+      }
+    };
+
+    ws.on('message', onMessage);
     ws.on('close', () => internalClients.delete(ws));
-    native.attachSocket?.(ws);
   });
 
   // ---- UI -> server handlers ----
@@ -906,9 +1069,9 @@ function createNeroServer({
   bus.onClient('set_listen_mode', ({ value }) => {
     const previous = store.loadConfig().live.listen_mode;
     store.saveConfig({ live: { listen_mode: value } });
-    if (value === 'dictate') {
-      live.startDictation();
-    } else if (previous === 'dictate') {
+    // Dictation starts on the first `target: "dictate"` audio frame or the
+    // `dictate_down` hotkey; switching the mode must not open an empty buffer.
+    if (value !== 'dictate' && previous === 'dictate') {
       void live.finishDictation('listen_mode_changed');
     }
   });
@@ -1137,16 +1300,21 @@ function createNeroServer({
 }
 
 async function main() {
-  const nero = createNeroServer({ spawnNative: true });
-  const { url } = await nero.start();
+  let nero = null;
+  let shuttingDown = false;
   const shutdown = async (signal) => {
-    nero.logger.info(`shutting down (${signal})`);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    nero?.logger.info(`shutting down (${signal})`);
     try {
-      await nero.close();
+      await nero?.close();
     } finally {
       process.exit(0);
     }
   };
+
+  nero = createNeroServer({ spawnNative: true, onShutdown: shutdown });
+  const { url } = await nero.start();
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   nero.logger.info(`UI available at ${url}`);

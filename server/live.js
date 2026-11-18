@@ -442,8 +442,14 @@ function createLiveGateway({
     const clean = scrub(inputTranscriptText.trim());
     if (!clean) return;
     const id = inputTranscriptId || crypto.randomUUID();
-    emit('transcript', { id, role: 'user', text: clean, final: true });
-    memory?.appendTimeline({ role: 'user', text: clean });
+    const timelineId = memory?.appendTimeline({ role: 'user', text: clean });
+    emit('transcript', {
+      id,
+      role: 'user',
+      text: clean,
+      final: true,
+      ...(timelineId ? { timelineId } : {}),
+    });
     maybeQueueDeltaMemory(clean);
   }
 
@@ -679,8 +685,14 @@ function createLiveGateway({
       if (outputTranscriptText.trim()) {
         const finalId = outputTranscriptId || crypto.randomUUID();
         const finalText = scrub(outputTranscriptText.trim());
-        emit('transcript', { id: finalId, role: 'assistant', text: finalText, final: true });
-        memory?.appendTimeline({ role: 'assistant', text: finalText });
+        const timelineId = memory?.appendTimeline({ role: 'assistant', text: finalText });
+        emit('transcript', {
+          id: finalId,
+          role: 'assistant',
+          text: finalText,
+          final: true,
+          ...(timelineId ? { timelineId } : {}),
+        });
       }
       outputTranscriptId = null;
       outputTranscriptText = '';
@@ -1012,8 +1024,14 @@ function createLiveGateway({
 
     if (origin === 'user') {
       currentTurnTainted = false;
-      emit('transcript', { id: transcriptId, role: 'user', text: clean, final: true });
-      memory?.appendTimeline({ role: 'user', text: clean });
+      const timelineId = memory?.appendTimeline({ role: 'user', text: clean });
+      emit('transcript', {
+        id: transcriptId,
+        role: 'user',
+        text: clean,
+        final: true,
+        ...(timelineId ? { timelineId } : {}),
+      });
       maybeQueueDeltaMemory(clean);
     }
 

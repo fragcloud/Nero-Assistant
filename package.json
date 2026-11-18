@@ -13,7 +13,8 @@
     "start": "node server/index.js",
     "dev-client": "node scripts/dev-client.js",
     "test": "node --test",
-    "check": "node scripts/check.js"
+    "check": "node scripts/check.js",
+    "icons": "node scripts/gen-icons.js"
   },
   "dependencies": {
     "@google/genai": "3.4.0",

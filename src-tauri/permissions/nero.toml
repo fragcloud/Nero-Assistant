@@ -1,0 +1,19 @@
+[[permission]]
+identifier = "allow-nero-resize"
+description = "Allows the local NERO UI to resize the floating window with logical pixels."
+commands.allow = ["nero_resize"]
+
+[[permission]]
+identifier = "allow-nero-start-drag"
+description = "Allows the local NERO UI to start a native window drag."
+commands.allow = ["nero_start_drag"]
+
+[[permission]]
+identifier = "allow-nero-open-settings"
+description = "Allows the local NERO UI to show the window and request the settings drawer."
+commands.allow = ["nero_open_settings"]
+
+[[permission]]
+identifier = "allow-nero-quit"
+description = "Allows the local NERO UI to ask the server to shut down and exit the shell."
+commands.allow = ["nero_quit"]

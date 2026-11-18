@@ -9,4 +9,5 @@ runtime.json
 plan/
 npm-debug.log*
 *.log
+src-tauri/target/
 plan/ 

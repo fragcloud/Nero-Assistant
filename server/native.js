@@ -237,8 +237,12 @@ function createNativeBridge({
 
   /**
    * Bind an authenticated `/internal` WebSocket connection from `native/main.py`.
+   *
+   * `options.handshake` replays the `hello { role: "native" }` frame that the
+   * `/internal` router consumed while deciding whether the client was the
+   * Python helper or the Tauri tray.
    */
-  function attachSocket(ws) {
+  function attachSocket(ws, { handshake = null } = {}) {
     if (activeSocket && activeSocket !== ws) {
       try {
         activeSocket.close(1000, 'replaced');
@@ -274,6 +278,8 @@ function createNativeBridge({
         emitter.emit('disconnected');
       }
     });
+
+    if (handshake) handleJsonMessage(handshake);
   }
 
   // ---- Child Process Supervisor ----
@@ -491,6 +497,11 @@ function createNativeBridge({
     setScreenShare,
     getActiveWindow: () => (activeWindow ? { ...activeWindow } : null),
     isScreenShareEnabled: () => Boolean(screenShareEnabled),
+    getScreenShareState: () => ({
+      enabled: Boolean(screenShareEnabled),
+      streaming: Boolean(screenShareEnabled && screenStreaming && !screenPaused),
+      paused: screenPaused,
+    }),
     purge,
     emergencyReset,
     close,

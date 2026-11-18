@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "remote-nero-ui",
+  "description": "Minimal capabilities for the NERO UI served from the local server (127.0.0.1 only).",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
+  },
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-start-dragging",
+    "allow-nero-resize",
+    "allow-nero-start-drag",
+    "allow-nero-open-settings",
+    "allow-nero-quit"
+  ]
+}

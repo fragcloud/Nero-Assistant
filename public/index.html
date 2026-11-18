@@ -3,38 +3,461 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>NERO — Session 1 bench</title>
+    <meta name="color-scheme" content="light" />
+    <title>NERO</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <main class="shell">
-      <header class="bar">
-        <h1>NERO <span class="ver">3.1</span></h1>
-        <span id="conn" class="pill pill--idle">connecting…</span>
-      </header>
+    <div id="app" class="app" data-view="bubble" data-state="idle">
+      <!-- Collapsed floating bubble -->
+      <button id="bubble" class="bubble" type="button" aria-expanded="false" aria-controls="drawer" title="Open Nero">
+        <span class="grip" data-tauri-drag-region aria-hidden="true"></span>
+        <span class="bubble-orb" aria-hidden="true">
+          <span class="orb-ring"></span>
+          <span class="orb-halo"></span>
+          <span class="orb-core"></span>
+        </span>
+        <span id="privacy-badge" class="badge badge--privacy" hidden aria-label="Screen sharing active">rec</span>
+        <span id="silent-badge" class="badge badge--silent" hidden aria-label="Silent Companion Mode is on">silent</span>
+        <span id="bubble-state-label" class="sr-only">Idle</span>
+      </button>
 
-      <section class="panel">
-        <h2>Runtime</h2>
-        <dl id="runtime" class="grid">
-          <dt>Mode</dt><dd id="rt-mode">—</dd>
-          <dt>Keys</dt><dd id="rt-keys">—</dd>
-          <dt>State</dt><dd id="rt-state">idle</dd>
-          <dt>Silent mode</dt><dd id="rt-silent">—</dd>
-        </dl>
-        <div class="actions">
-          <button id="btn-silent" type="button">Toggle silent mode</button>
-          <button id="btn-stop" type="button" class="danger">Emergency stop</button>
+      <!-- Expanded drawer -->
+      <section id="drawer" class="drawer" aria-label="Nero drawer" aria-hidden="true">
+        <header class="drawer-head">
+          <span class="grip grip--wide" data-tauri-drag-region aria-hidden="true"></span>
+          <div class="brand">
+            <span class="brand-orb" data-state="idle" aria-hidden="true"></span>
+            <div class="brand-text">
+              <strong id="assistant-name">Nero</strong>
+              <div class="brand-chips">
+                <span id="mode-badge" class="chip chip--mode">Focus</span>
+                <span id="state-label" class="chip chip--state">Idle</span>
+                <span id="conn-chip" class="chip chip--conn">connecting</span>
+              </div>
+            </div>
+          </div>
+          <div class="head-actions">
+            <button id="btn-silent-toggle" class="toggle toggle--silent" type="button" aria-pressed="false" title="Silent Companion Mode">
+              <span class="toggle-dot" aria-hidden="true"></span>
+              <span class="toggle-text">Silent</span>
+            </button>
+            <button id="btn-settings" class="icon-btn" type="button" title="Settings" aria-label="Settings">&#9881;</button>
+            <button id="btn-collapse" class="icon-btn" type="button" title="Collapse" aria-label="Collapse">&#8964;</button>
+          </div>
+        </header>
+
+        <div class="status-row">
+          <span id="privacy-text" class="status-item">Screen share off</span>
+          <span id="listen-text" class="status-item">PTT</span>
+          <span id="mic-text" class="status-item">Mic off</span>
+          <span id="autonomy-text" class="status-item">Assisted</span>
         </div>
+
+        <div class="quickbar">
+          <button id="btn-mic" class="quick quick--mic" type="button" aria-pressed="false" title="Toggle microphone">
+            <span class="quick-dot" aria-hidden="true"></span><span id="mic-label">Mic off</span>
+          </button>
+          <div class="seg" id="listen-modes" role="group" aria-label="Listen mode">
+            <button type="button" data-listen="ptt" class="seg-btn is-active">PTT</button>
+            <button type="button" data-listen="open_mic" class="seg-btn">Open mic</button>
+            <button type="button" data-listen="dictate" class="seg-btn seg-btn--dictate" title="Hold to dictate (Alt+F8)">Dictate</button>
+          </div>
+          <button id="btn-screen" class="quick quick--screen" type="button" aria-pressed="false" title="Toggle screen share">
+            <span class="quick-dot" aria-hidden="true"></span><span>Screen</span>
+          </button>
+        </div>
+
+        <div class="autonomy-row">
+          <span class="row-label">Autonomy</span>
+          <div class="seg" id="autonomy-modes" role="group" aria-label="Autonomy mode">
+            <button type="button" data-autonomy="passive" class="seg-btn">Passive</button>
+            <button type="button" data-autonomy="assisted" class="seg-btn is-active">Assisted</button>
+            <button type="button" data-autonomy="autonomous" class="seg-btn">Autonomous</button>
+          </div>
+          <button id="btn-stop" class="danger-btn" type="button" title="Emergency Stop">Stop</button>
+        </div>
+
+        <ol id="feed" class="feed" aria-live="polite" aria-label="Conversation"></ol>
+
+        <div id="suggestion-list" class="suggestion-list" aria-live="polite"></div>
+
+        <form id="compose" class="compose" autocomplete="off">
+          <button id="btn-memory" class="compose-btn" type="button" title="Memory &amp; habits" aria-label="Memory and habits">&#9776;</button>
+          <textarea id="text-input" class="compose-input" rows="1" placeholder="Ask Nero, or type a command…" aria-label="Message"></textarea>
+          <button id="btn-send" class="compose-send" type="submit" title="Send">Send</button>
+        </form>
       </section>
 
-      <section class="panel">
-        <h2>Event stream</h2>
-        <ol id="log" class="log" aria-live="polite"></ol>
-      </section>
-    </main>
+      <div id="confirm-layer" class="confirm-layer is-empty" aria-live="assertive"></div>
+      <div id="toast-layer" class="toast-layer" aria-live="polite"></div>
+    </div>
+
+    <!-- Settings -->
+    <div id="settings-modal" class="modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <header class="modal-head">
+          <h2 id="settings-title">Settings</h2>
+          <div class="modal-head-actions">
+            <span id="settings-status" class="status-line"></span>
+            <button id="settings-close" class="icon-btn" type="button" aria-label="Close settings">&#10005;</button>
+          </div>
+        </header>
+        <nav id="settings-tabs" class="tabs" aria-label="Settings sections">
+          <button type="button" class="tab is-active" data-tab="general">General</button>
+          <button type="button" class="tab" data-tab="keys">Keys &amp; Quota</button>
+          <button type="button" class="tab" data-tab="brain">Brain</button>
+          <button type="button" class="tab" data-tab="audio">Audio &amp; Screen</button>
+          <button type="button" class="tab" data-tab="memory">Memory</button>
+          <button type="button" class="tab" data-tab="persona">Persona</button>
+          <button type="button" class="tab" data-tab="automations">Automations</button>
+          <button type="button" class="tab" data-tab="skills">Skills &amp; MCP</button>
+          <button type="button" class="tab" data-tab="privacy">Privacy</button>
+        </nav>
+        <div class="tab-panels">
+          <section class="panel" data-panel="general">
+            <h3>Identity &amp; voice</h3>
+            <div class="field-grid">
+              <label>Assistant name<input id="set-assistant-name" type="text" maxlength="40" /></label>
+              <label>Your nickname<input id="set-owner-nickname" type="text" maxlength="40" /></label>
+              <label>Voice<input id="set-voice" type="text" placeholder="Configured voice name" /></label>
+              <label>Language
+                <select id="set-language">
+                  <option value="auto">Auto</option>
+                  <option value="en">English</option>
+                  <option value="id">Indonesian</option>
+                </select>
+              </label>
+              <label>Default autonomy
+                <select id="set-autonomy">
+                  <option value="passive">Passive</option>
+                  <option value="assisted">Assisted</option>
+                  <option value="autonomous">Autonomous</option>
+                </select>
+              </label>
+              <label>Idle hibernation (ms)<input id="set-hibernate" type="number" min="0" max="3600000" step="1000" /></label>
+            </div>
+            <div class="check-grid">
+              <label class="check"><input id="set-silent" type="checkbox" /> Silent Companion Mode (text chat, tools &amp; dictation stay active)</label>
+              <label class="check"><input id="set-delta-memory" type="checkbox" /> Inject delta memories between turns</label>
+            </div>
+          </section>
+
+          <section class="panel" data-panel="keys" hidden>
+            <h3>API keys 1–5</h3>
+            <p class="hint">Write-only fields. Existing keys show only their masked tail. Keys from the same cloud project share quota.</p>
+            <div id="key-rows" class="key-rows"></div>
+            <h3>Custom LLM key</h3>
+            <div class="inline-row">
+              <input id="set-custom-key" type="password" placeholder="Leave blank to keep the current key" autocomplete="off" />
+            </div>
+            <h3>Quota &amp; latency</h3>
+            <div class="inline-row">
+              <label class="inline-label">Window
+                <select id="telemetry-days">
+                  <option value="1">Today</option>
+                  <option value="7" selected>7 days</option>
+                  <option value="30">30 days</option>
+                  <option value="90">90 days</option>
+                </select>
+              </label>
+              <button id="btn-telemetry-refresh" type="button">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="telemetry-table">
+                <thead>
+                  <tr><th>Slot</th><th>Status</th><th>Today</th><th>Requests</th><th>Input</th><th>Output</th><th>Avg ms</th><th>P95</th><th>429s</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel" data-panel="brain" hidden>
+            <h3>Deep brain &amp; complexity router</h3>
+            <div class="field-grid">
+              <label>Provider
+                <select id="set-brain-provider">
+                  <option value="gemini">Gemini</option>
+                  <option value="custom">Custom OpenAI-compatible</option>
+                </select>
+              </label>
+              <label>Routing
+                <select id="set-brain-routing">
+                  <option value="manual">Manual</option>
+                  <option value="auto">Auto (query complexity)</option>
+                </select>
+              </label>
+              <label>Gemini model<input id="set-gemini-model" type="text" placeholder="Model ID from config" /></label>
+              <label>Brain timeout (ms)<input id="set-brain-timeout" type="number" min="1000" max="300000" step="1000" /></label>
+              <label>Custom base URL<input id="set-custom-base" type="url" placeholder="https://…/v1" /></label>
+              <label>Custom model<input id="set-custom-model" type="text" placeholder="Model ID from config" /></label>
+            </div>
+            <div class="check-grid">
+              <label class="check"><input id="set-custom-enabled" type="checkbox" /> Enable custom provider</label>
+              <label class="check"><input id="set-custom-consent" type="checkbox" /> Consent to send screen frames to the custom endpoint</label>
+            </div>
+            <div class="inline-row">
+              <button id="btn-test-vision" type="button">Test Vision Connection</button>
+              <span id="vision-result" class="status-line"></span>
+            </div>
+            <p class="hint">The test sends a generated solid shape and asks the model to name its color. Results set <code>vision_verified</code>.</p>
+          </section>
+
+          <section class="panel" data-panel="audio" hidden>
+            <h3>Devices</h3>
+            <div class="field-grid">
+              <label>Microphone<select id="set-input-device"></select></label>
+              <label>Speaker<select id="set-output-device"></select></label>
+              <label>Mic sensitivity<input id="set-sensitivity" type="range" min="0" max="100" step="1" /></label>
+              <label>Hangover (ms)<input id="set-hangover" type="number" min="0" max="5000" step="10" /></label>
+              <label>Pre-roll (ms)<input id="set-preroll" type="number" min="0" max="5000" step="10" /></label>
+              <label>Listen mode
+                <select id="set-listen-mode">
+                  <option value="ptt">Push to talk</option>
+                  <option value="open_mic">Open mic</option>
+                  <option value="dictate">Hold to dictate</option>
+                </select>
+              </label>
+            </div>
+            <div class="meter" role="img" aria-label="Microphone level">
+              <span id="meter-fill" class="meter-fill"></span>
+              <span id="meter-threshold" class="meter-threshold"></span>
+            </div>
+            <div class="inline-row">
+              <button id="btn-mic-test" type="button">Enable mic for testing</button>
+              <span id="mic-test-status" class="status-line"></span>
+            </div>
+            <h3>Hotkeys</h3>
+            <div class="field-grid">
+              <label>Push to talk<input id="set-hotkey-ptt" type="text" /></label>
+              <label>Dictate<input id="set-hotkey-dictate" type="text" /></label>
+              <label>Interrupt<input id="set-hotkey-interrupt" type="text" /></label>
+              <label>Emergency<input id="set-hotkey-emergency" type="text" /></label>
+            </div>
+            <h3>Dictation</h3>
+            <div class="check-grid">
+              <label class="check"><input id="set-dictation-enabled" type="checkbox" /> Enable hold-to-paste dictation</label>
+              <label class="check"><input id="set-strip-fillers" type="checkbox" /> Strip filler words</label>
+            </div>
+            <h3>Screen share</h3>
+            <div class="field-grid">
+              <label>Local capture FPS<input id="set-local-fps" type="number" min="1" max="15" /></label>
+              <label>Live stream max FPS<input id="set-live-fps" type="number" min="1" max="2" /></label>
+              <label>Capture scope
+                <select id="set-capture-scope">
+                  <option value="monitor">Monitor</option>
+                  <option value="foreground_window">Foreground window</option>
+                </select>
+              </label>
+            </div>
+            <div class="field-grid field-grid--stack">
+              <label>Private processes (one per line)<textarea id="set-process-blacklist" rows="4"></textarea></label>
+              <label>Private title patterns (one per line)<textarea id="set-title-patterns" rows="4"></textarea></label>
+            </div>
+            <p class="hint">Blacklists are best-effort and user-editable, not a guarantee. Fail-closed privacy checks still run before capture and encoding.</p>
+          </section>
+
+          <section class="panel" data-panel="memory" hidden>
+            <h3>Memories</h3>
+            <div class="inline-row">
+              <input id="memory-search" type="search" placeholder="Search memories…" />
+              <select id="memory-status">
+                <option value="all">All statuses</option>
+                <option value="active" selected>Active</option>
+                <option value="proposed">Proposed</option>
+                <option value="archived">Archived</option>
+              </select>
+              <select id="memory-category">
+                <option value="">All categories</option>
+                <option value="preference">Preference</option>
+                <option value="rule">Rule</option>
+                <option value="alias">Alias</option>
+                <option value="habit">Habit</option>
+                <option value="workflow">Workflow</option>
+                <option value="general">General</option>
+              </select>
+              <button id="btn-memory-refresh" type="button">Refresh</button>
+            </div>
+            <ul id="memory-list" class="memory-list"></ul>
+            <h3>Miner proposals</h3>
+            <div id="proposal-list" class="proposal-list"></div>
+          </section>
+
+          <section class="panel" data-panel="persona" hidden>
+            <h3>Active persona</h3>
+            <pre id="persona-current" class="code-block">—</pre>
+            <h3>History</h3>
+            <ul id="persona-history" class="memory-list"></ul>
+          </section>
+
+          <section class="panel" data-panel="automations" hidden>
+            <h3>Triggers</h3>
+            <p class="hint">Every trigger action still passes through the permission gate with <code>origin: trigger</code>.</p>
+            <ul id="trigger-list" class="memory-list"></ul>
+            <div class="inline-row">
+              <button id="btn-trigger-resume" type="button">Resume all triggers</button>
+            </div>
+            <h3>New trigger</h3>
+            <div class="field-grid field-grid--stack">
+              <label>Type
+                <select id="trigger-type">
+                  <option value="schedule">Schedule</option>
+                  <option value="file">File</option>
+                  <option value="system">System</option>
+                  <option value="webhook">Webhook</option>
+                  <option value="routine">Routine</option>
+                </select>
+              </label>
+              <label>Spec JSON<textarea id="trigger-spec" rows="4" placeholder='{"cron":"0 9 * * *"}'></textarea></label>
+              <label>Action JSON<textarea id="trigger-action" rows="4" placeholder='{"kind":"prompt","text":"Summarize today"}'></textarea></label>
+              <label>Cooldown (seconds)<input id="trigger-cooldown" type="number" min="0" max="86400" value="300" /></label>
+            </div>
+            <div class="inline-row"><button id="btn-trigger-create" type="button">Create trigger</button></div>
+            <h3>Allow rules</h3>
+            <p class="hint">Allow rules apply only to untainted R2 actions and are revocable at any time.</p>
+            <ul id="allow-rule-list" class="memory-list"></ul>
+          </section>
+
+          <section class="panel" data-panel="skills" hidden>
+            <h3>Local skills</h3>
+            <p class="hint">Local skills are pinned by hash and run at minimum risk tier R2. They stay disabled until you enable them.</p>
+            <ul id="skills-list" class="memory-list"></ul>
+            <h3>MCP servers</h3>
+            <label class="check"><input id="set-mcp-enabled" type="checkbox" /> Enable MCP globally</label>
+            <ul id="mcp-list" class="memory-list"></ul>
+            <div class="field-grid">
+              <label>Name<input id="mcp-name" type="text" maxlength="48" placeholder="filesystem" /></label>
+              <label>Transport
+                <select id="mcp-transport">
+                  <option value="stdio">stdio</option>
+                  <option value="sse">sse</option>
+                  <option value="http">http</option>
+                </select>
+              </label>
+              <label>Command or URL<input id="mcp-target" type="text" placeholder="npx or https://…" /></label>
+              <label>Args JSON<input id="mcp-args" type="text" placeholder='["-y","server"]' /></label>
+              <label>Env key names (comma separated)<input id="mcp-env-keys" type="text" placeholder="MCP_FILES_TOKEN" /></label>
+            </div>
+            <label class="check"><input id="mcp-enabled" type="checkbox" /> Enable this server</label>
+            <div class="inline-row">
+              <button id="btn-mcp-save" type="button">Add / update server</button>
+              <button id="btn-mcp-reset" type="button">Clear form</button>
+              <span id="mcp-status" class="status-line"></span>
+            </div>
+          </section>
+
+          <section class="panel" data-panel="privacy" hidden>
+            <h3>Privacy &amp; data</h3>
+            <div class="check-grid">
+              <label class="check"><input id="set-observer" type="checkbox" /> Habit observer enabled</label>
+              <label class="check"><input id="set-store-titles" type="checkbox" /> Store window titles (off by default)</label>
+              <label class="check"><input id="set-redact-context" type="checkbox" /> Redact secrets/PII before cloud context</label>
+            </div>
+            <div class="field-grid">
+              <label>Activity retention (days)<input id="set-retention-activity" type="number" min="1" max="3650" /></label>
+              <label>Timeline retention (days)<input id="set-retention-timeline" type="number" min="1" max="3650" /></label>
+              <label>Telemetry retention (days)<input id="set-retention-telemetry" type="number" min="1" max="3650" /></label>
+              <label>Miner auto-apply
+                <select id="set-miner-auto">
+                  <option value="false">Proposals only (recommended)</option>
+                  <option value="true">Auto-apply validated fields</option>
+                </select>
+              </label>
+            </div>
+            <div class="inline-row">
+              <button id="btn-export" type="button">Export backup</button>
+              <button id="btn-wipe-activity" type="button" class="danger-btn">Delete activity</button>
+              <button id="btn-wipe-memories" type="button" class="danger-btn">Delete memories</button>
+              <button id="btn-wipe-all" type="button" class="danger-btn">Delete all data</button>
+            </div>
+          </section>
+        </div>
+        <footer class="modal-foot">
+          <span class="hint">Changes apply immediately; the server is never restarted.</span>
+          <button id="settings-save" type="button" class="primary-btn">Save changes</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Onboarding (0 keys) -->
+    <div id="onboarding" class="modal" hidden>
+      <div class="modal-card onboarding-card" role="dialog" aria-modal="true" aria-labelledby="ob-title">
+        <header class="modal-head">
+          <h2 id="ob-title">Welcome to Nero</h2>
+          <div class="modal-head-actions">
+            <span id="ob-progress" class="status-line">Step 1 of 4</span>
+            <button id="ob-close" class="icon-btn" type="button" aria-label="Close onboarding">&#10005;</button>
+          </div>
+        </header>
+        <div class="steps">
+          <span class="step-dot is-active" data-step-dot="1">1</span>
+          <span class="step-dot" data-step-dot="2">2</span>
+          <span class="step-dot" data-step-dot="3">3</span>
+          <span class="step-dot" data-step-dot="4">4</span>
+        </div>
+        <div class="tab-panels">
+          <section class="panel" data-ob-step="1">
+            <h3>Who is this assistant?</h3>
+            <div class="field-grid">
+              <label>Assistant name<input id="ob-name" type="text" maxlength="40" value="Nero" /></label>
+              <label>Your nickname<input id="ob-nickname" type="text" maxlength="40" placeholder="How should Nero address you?" /></label>
+              <label>Language
+                <select id="ob-language">
+                  <option value="auto">Auto</option>
+                  <option value="en">English</option>
+                  <option value="id">Indonesian</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint">All personal data stays in <code>~/.nero</code>. The repository itself stays generic.</p>
+          </section>
+
+          <section class="panel" data-ob-step="2" hidden>
+            <h3>Connect a Gemini key</h3>
+            <p class="hint">At least one key is required for Live voice and the Deep Brain. Keys are stored in <code>~/.nero/.env</code>, never in config.</p>
+            <div id="ob-key-rows" class="key-rows"></div>
+            <p id="ob-key-status" class="status-line"></p>
+          </section>
+
+          <section class="panel" data-ob-step="3" hidden>
+            <h3>Microphone &amp; speaker</h3>
+            <div class="field-grid">
+              <label>Microphone<select id="ob-input-device"></select></label>
+              <label>Speaker<select id="ob-output-device"></select></label>
+              <label>Mic sensitivity<input id="ob-sensitivity" type="range" min="0" max="100" step="1" /></label>
+            </div>
+            <div class="meter"><span id="ob-meter-fill" class="meter-fill"></span><span id="ob-meter-threshold" class="meter-threshold"></span></div>
+            <div class="inline-row">
+              <button id="ob-mic-test" type="button">Enable microphone</button>
+              <span id="ob-mic-status" class="status-line"></span>
+            </div>
+          </section>
+
+          <section class="panel" data-ob-step="4" hidden>
+            <h3>Privacy choices</h3>
+            <div class="check-grid">
+              <label class="check"><input id="ob-screen" type="checkbox" /> Allow screen share (off by default)</label>
+              <label class="check"><input id="ob-observer" type="checkbox" checked /> Learn my habits locally</label>
+              <label class="check"><input id="ob-redact" type="checkbox" checked /> Redact secrets and PII before cloud context</label>
+              <label class="check"><input id="ob-consent" type="checkbox" /> I understand screen frames or text may be sent to a third-party model endpoint I configure</label>
+            </div>
+            <p class="hint">You can change every choice later in Settings. Emergency Stop always works, even during onboarding.</p>
+          </section>
+        </div>
+        <footer class="modal-foot">
+          <button id="ob-skip" type="button">Do this later</button>
+          <div class="modal-foot-right">
+            <button id="ob-back" type="button">Back</button>
+            <button id="ob-next" type="button" class="primary-btn">Next</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
     <script>
-      window.__NERO_SESSION__ = '__NERO_SESSION__';
+      window.__NERO_SESSION__ = '__NERO_SESSION_TOKEN__';
     </script>
-    <script src="/app.js"></script>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>
