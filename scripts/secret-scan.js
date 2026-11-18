@@ -6,7 +6,7 @@
  * Scans files that are shipped with the repo for:
  *   - live-looking API keys (Gemini, OpenAI, GitHub, Slack, AWS),
  *   - PEM private keys,
- *   - absolute Windows home paths (`C:\Users\<name>`).
+ *   - absolute Windows home paths (`C:\Users\<user>`).
  *
  * Test fixtures intentionally contain placeholder keys; `isPlaceholder()`
  * treats repeated-character bodies and obvious dummy markers as safe. Files
@@ -42,6 +42,7 @@ const PLACEHOLDER_USERS = new Set([
   'default user',
   'you',
   '<user>',
+  '<name>',
   '<you>',
   '%username%',
   '%userprofile%',
@@ -54,7 +55,7 @@ const PATTERNS = [
   { name: 'slack_token', regex: /xox[baprs]-[A-Za-z0-9-]{10,}/g },
   { name: 'aws_access_key', regex: /AKIA[0-9A-Z]{16}/g },
   { name: 'private_key', regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
-  { name: 'absolute_home_path', regex: /[A-Za-z]:\\Users\\([^\\\s"']+)/g, pathGroup: 1 },
+  { name: 'absolute_home_path', regex: /[A-Za-z]:\\Users\\([^\\\s"'`(),;]+)/g, pathGroup: 1 },
 ];
 
 function distinctChars(text) {

@@ -28,6 +28,13 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: native/requirements.txt
+
       - name: Resolve release tag
         id: release
         shell: pwsh
@@ -49,6 +56,12 @@ jobs:
       - name: Install Node dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Create Python virtualenv (native helper)
+        run: python -m venv .venv
+
+      - name: Install native dependencies
+        run: .venv\Scripts\python.exe -m pip install --disable-pip-version-check -r native/requirements.txt
+
       - name: Syntax check
         run: node scripts/check.js
 
@@ -66,15 +79,11 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+      - name: Install Tauri CLI (prebuilt binary)
+        run: npm install -g @tauri-apps/cli@^2
 
-      # `--no-bundle` skips NSIS/WiX installers: the release ships the portable
-      # nero-ui.exe plus SHA256SUMS, matching scripts/setup.js.
-      # Optional code signing: add a certificate step before staging
-      # (signtool.exe sign /fd SHA256 /tr <timestamp-url> /td SHA256 /f <pfx>).
       - name: Build shell
-        run: cargo tauri build --no-bundle
+        run: tauri build --no-bundle
 
       - name: Stage binary + SHA256SUMS
         shell: pwsh
