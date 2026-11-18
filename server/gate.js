@@ -378,15 +378,18 @@ function isSensitiveBlockedPath(candidatePath, realHome, realNeroHome, action) {
   }
 
   // 4. Other users' home directories under the same users root.
-  const usersRoot = path.dirname(normHome);
-  const homeBase = path.basename(normHome);
-  if (path.basename(usersRoot) === 'users' && norm.startsWith(`${usersRoot}\\`)) {
-    const rest = norm.slice(usersRoot.length + 1);
-    const targetUser = rest.split('\\')[0];
-    if (targetUser && targetUser !== homeBase) {
-      return 'other_user_directory';
+    const usersRoot = path.dirname(normHome);
+    const homeBase = path.basename(normHome);
+    if (path.basename(usersRoot) === 'users' && norm.startsWith(`${usersRoot}\\`)) {
+      const rest = norm.slice(usersRoot.length + 1);
+      const targetUser = rest.split('\\')[0];
+      if (targetUser && targetUser !== homeBase) {
+        const targetUserDir = path.join(path.dirname(realHome), targetUser);
+        if (normalizeWinPath(safeRealpath(targetUserDir)) !== normHome) {
+          return 'other_user_directory';
+        }
+      }
     }
-  }
 
   return null;
 }
