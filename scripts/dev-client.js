@@ -98,6 +98,17 @@ function main() {
           ...(rest[3] === 'allow' ? { allowRule: true } : {}),
         });
         break;
+      case 'suggest': {
+        const suggestionId = rest[0] || '';
+        const kind = suggestionId.split(':')[0];
+        send({
+          type: 'suggestion_response',
+          id: suggestionId,
+          kind: ['routine', 'habit', 'persona', 'routing'].includes(kind) ? kind : 'routine',
+          decision: rest[1] === 'reject' ? 'reject' : 'accept',
+        });
+        break;
+      }
       case 'screen':
         send({ type: 'toggle_screen_share', value: rest[0] === 'on' });
         break;
@@ -118,7 +129,7 @@ function main() {
       }
       case 'help':
         console.log(
-          'text <msg> | confirm <id> <nonce> approve|reject [allow] | screen on|off | interrupt | dictate-test | stop | silent on|off | quit',
+          'text <msg> | confirm <id> <nonce> approve|reject [allow] | suggest <kind:id> accept|reject | screen on|off | interrupt | dictate-test | stop | silent on|off | quit',
         );
         break;
       case 'quit':

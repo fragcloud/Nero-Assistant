@@ -126,6 +126,90 @@ const migrations = [
       `);
     },
   },
+  {
+    version: 3,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS activity_log (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          at           TEXT NOT NULL,
+          hour_of_day  INTEGER NOT NULL,
+          day_of_week  INTEGER NOT NULL,
+          app_name     TEXT NOT NULL,
+          window_title TEXT,
+          category     TEXT NOT NULL DEFAULT 'other',
+          duration_sec INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_activity_at ON activity_log(at);
+        CREATE INDEX IF NOT EXISTS idx_activity_category ON activity_log(category, hour_of_day);
+        CREATE INDEX IF NOT EXISTS idx_activity_app ON activity_log(app_name);
+
+        CREATE TABLE IF NOT EXISTS app_sequences (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          at           TEXT NOT NULL,
+          sequence_key TEXT NOT NULL,
+          apps_json    TEXT NOT NULL DEFAULT '[]'
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_app_sequences_key ON app_sequences(sequence_key, at);
+
+        CREATE TABLE IF NOT EXISTS habit_suggestions (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          sequence_key TEXT NOT NULL UNIQUE,
+          state        TEXT NOT NULL DEFAULT 'pending',
+          created_at   TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_habit_suggestions_state ON habit_suggestions(state);
+
+        CREATE TABLE IF NOT EXISTS persona_history (
+          id     INTEGER PRIMARY KEY AUTOINCREMENT,
+          at     TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'miner',
+          json   TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending'
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_persona_history_active ON persona_history(active, status);
+
+        CREATE TABLE IF NOT EXISTS routing_hints (
+          id               INTEGER PRIMARY KEY AUTOINCREMENT,
+          at               TEXT NOT NULL,
+          pattern          TEXT NOT NULL,
+          preferred_target TEXT NOT NULL,
+          reason           TEXT NOT NULL DEFAULT '',
+          status           TEXT NOT NULL DEFAULT 'proposed',
+          active           INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_routing_hints_active ON routing_hints(active, status);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_routing_hints_dedupe ON routing_hints(pattern, preferred_target);
+
+        CREATE TABLE IF NOT EXISTS triggers (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          type         TEXT NOT NULL,
+          spec_json    TEXT NOT NULL,
+          enabled      INTEGER NOT NULL DEFAULT 1,
+          created_by   TEXT NOT NULL DEFAULT 'user',
+          cooldown_sec INTEGER NOT NULL DEFAULT 300,
+          last_run_at  TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_triggers_enabled ON triggers(enabled, type);
+
+        CREATE TABLE IF NOT EXISTS miner_runs (
+          id      INTEGER PRIMARY KEY AUTOINCREMENT,
+          at      TEXT NOT NULL,
+          status  TEXT NOT NULL,
+          summary TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_miner_runs_at ON miner_runs(at);
+      `);
+    },
+  },
 ];
 
 /**

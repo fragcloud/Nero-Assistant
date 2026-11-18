@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * NERO Server (`server/index.js` — Sessions 1, 2a, 2b):
+ * NERO Server (`server/index.js` — Sessions 1, 2a, 2b, 3):
  * Express + `ws` bound strictly to `127.0.0.1`.
  *
  * Wires:
@@ -10,6 +10,8 @@
  * - Core + OS + Browser Tools (`tools.js`, `browser.js`)
  * - Local Skills (`skills.js`, `/api/skills`) & Standard MCP Client (`mcp.js`, `/api/mcp`)
  * - Native Python Bridge (`native.js`, `/internal`: hotkeys, window sentinel, screen capture, paste)
+ * - Habit Observer (`observer.js`), Trace Miner (`miner.js`), Dynamic Persona (`persona.js`)
+ * - Autonomy Triggers (`triggers.js`) and proposal/persona/trigger APIs
  * - Untrusted Webhook ingestion (`POST /api/agent-webhook`)
  * - 9-Step Emergency Stop (`INTERFACES.md` §6)
  */
@@ -34,6 +36,9 @@ const { getDb, closeDb } = require('./db');
 const { createGate } = require('./gate');
 const { createNativeBridge } = require('./native');
 const { createPersona } = require('./persona');
+const { createObserver } = require('./observer');
+const { createMiner } = require('./miner');
+const { createTriggers } = require('./triggers');
 const { createBrowserController } = require('./browser');
 const { createToolRegistry, registerCoreTools, registerOsTools, wrapUntrusted } = require('./tools');
 const { createSkillsManager } = require('./skills');
@@ -78,6 +83,10 @@ function createNeroServer({
   mcpOptions = {},
   brainOptions = {},
   liveOptions = {},
+  observerOptions = {},
+  minerOptions = {},
+  triggersOptions = {},
+  startBackgroundJobs = true,
   onPauseTriggers = null,
   listModelsFn = null,
 } = {}) {
@@ -134,6 +143,21 @@ function createNeroServer({
   });
 
   const persona = createPersona({ getConfig: () => store.loadConfig() });
+  /** @type {ReturnType<typeof createTriggers>|null} */
+  let triggers = null;
+  const observer = createObserver({
+    db: database,
+    getConfig: () => store.loadConfig(),
+    logger: log.child('observer'),
+    onSequence: () => {
+      try {
+        triggers?.checkRoutineSuggestions();
+      } catch {
+        /* ignore routine evaluation errors */
+      }
+    },
+    ...observerOptions,
+  });
   const brain = createBrain({
     getConfig: () => store.loadConfig(),
     keyPool,
@@ -206,6 +230,18 @@ function createNeroServer({
     ...mcpOptions,
   });
 
+  const miner = createMiner({
+    db: database,
+    memory,
+    getConfig: () => store.loadConfig(),
+    keyPool,
+    telemetry,
+    tools,
+    emit: bus.emit,
+    logger: log.child('miner'),
+    ...minerOptions,
+  });
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -234,9 +270,38 @@ function createNeroServer({
     ...liveOptions,
   });
 
+  triggers = createTriggers({
+    db: database,
+    getConfig: () => store.loadConfig(),
+    emit: bus.emit,
+    gate,
+    tools,
+    live,
+    getMode: () => persona.getMode(),
+    logger: log.child('triggers'),
+    ...triggersOptions,
+  });
+
+  // Dynamic persona: debounce/hysteresis lives in persona.js; mode flips are announced
+  // to the UI and injected mid-session through Live's single-writer queue.
+  persona.onModeChange(({ mode, source }) => {
+    bus.emit('mode', { mode, source: source === 'manual' ? 'manual' : 'auto' });
+    if (live.isConnected?.()) {
+      live.enqueueContext(
+        `[Interaction mode changed to ${mode}. Adjust tone and proactivity in later replies.]`,
+        { turnComplete: false },
+      );
+    }
+  });
+
   // Forward Python native events (`frame_live` & `hotkey`) into Live and Emergency Stop.
   native.on?.('frame_live', (jpegPayload) => {
     live.handleVideoFrame(jpegPayload);
+  });
+
+  native.on?.('window', (sample) => {
+    const result = observer.observe(sample);
+    if (result && result.category) persona.noteCategory(result.category);
   });
 
   native.on?.('hotkey', ({ name }) => {
@@ -322,6 +387,12 @@ function createNeroServer({
       } catch {
         /* ignore */
       }
+    }
+
+    try {
+      triggers?.notifyWebhook(agentEvent);
+    } catch {
+      /* ignore trigger dispatch errors */
     }
 
     live.enqueueContext(
@@ -467,8 +538,32 @@ function createNeroServer({
       res.json({ ok: true, scope, deleted: memory.wipeMemories() });
       return;
     }
-    // TODO(session-3): implement "activity" and "all" (activity_log + timeline).
-    res.status(501).json({ error: 'not_implemented', scope, todo: 'session-3' });
+    if (scope === 'activity') {
+      const deleted = observer.wipeActivity();
+      res.json({ ok: true, scope, deleted });
+      return;
+    }
+    if (scope === 'all') {
+      const deleted = memory.wipeAll();
+      const activity = observer.wipeActivity();
+      const proposals = database.transaction(() => {
+        const personas = database.prepare('DELETE FROM persona_history').run().changes;
+        const routing = database.prepare('DELETE FROM routing_hints').run().changes;
+        const triggersDeleted = database.prepare('DELETE FROM triggers').run().changes;
+        const minerRuns = database.prepare('DELETE FROM miner_runs').run().changes;
+        return { personas, routing, triggers: triggersDeleted, minerRuns };
+      })();
+      try {
+        fs.rmSync(paths.PERSONA_PATH, { force: true });
+      } catch {
+        /* ignore */
+      }
+      miner.syncPersonaFile();
+      triggers.sync();
+      res.json({ ok: true, scope, deleted: { ...deleted, ...activity, ...proposals } });
+      return;
+    }
+    res.status(400).json({ error: 'invalid_scope', scope });
   });
 
   api.get('/data/export', (req, res) => {
@@ -497,6 +592,81 @@ function createNeroServer({
   api.delete('/allow-rules/:id', (req, res) => {
     const revoked = gate.revokeAllowRule(toInt(req.params.id, -1));
     if (!revoked) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // ---- Proposals, Persona & Triggers (`INTERFACES.md` §1 — Session 3) ----
+  api.get('/proposals', (req, res) => {
+    const status = ['pending', 'accepted', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
+    res.json({ status, proposals: miner.listProposals({ status }) });
+  });
+
+  api.post('/proposals/:kind/:id/decision', (req, res) => {
+    const decision = req.body?.decision;
+    try {
+      const result = miner.decideProposal(req.params.kind, toInt(req.params.id, -1), decision);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const status = err.code === 'NOT_FOUND' ? 404 : 400;
+      res.status(status).json({ error: err.message });
+    }
+  });
+
+  api.get('/persona', (req, res) => {
+    res.json(miner.getPersonaState());
+  });
+
+  api.post('/persona/revert', (req, res) => {
+    try {
+      const result = miner.revertPersona(toInt(req.body?.historyId, -1));
+      res.json({ ok: true, ...result, ...miner.getPersonaState() });
+    } catch (err) {
+      const status = err.code === 'NOT_FOUND' ? 404 : 400;
+      res.status(status).json({ error: err.message });
+    }
+  });
+
+  api.get('/triggers', (req, res) => {
+    res.json({ paused: triggers.isPaused(), triggers: triggers.listTriggers() });
+  });
+
+  api.post('/triggers', (req, res) => {
+    try {
+      const body = req.body || {};
+      const created = triggers.createTrigger({
+        type: body.type,
+        spec: body.spec,
+        action: body.action,
+        enabled: body.enabled === undefined ? true : Boolean(body.enabled),
+        cooldown_sec: body.cooldown_sec,
+        created_by: 'user',
+      });
+      res.status(201).json({ trigger: created });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  api.post('/triggers/resume', (req, res) => {
+    res.json({ ok: true, ...triggers.resumeAll('api') });
+  });
+
+  api.patch('/triggers/:id', (req, res) => {
+    try {
+      const updated = triggers.updateTrigger(toInt(req.params.id, -1), req.body || {});
+      res.json({ trigger: updated, paused: triggers.isPaused() });
+    } catch (err) {
+      const status = err.code === 'NOT_FOUND' ? 404 : 400;
+      res.status(status).json({ error: err.message });
+    }
+  });
+
+  api.delete('/triggers/:id', (req, res) => {
+    const removed = triggers.deleteTrigger(toInt(req.params.id, -1));
+    if (!removed) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
@@ -706,6 +876,19 @@ function createNeroServer({
     gate.resolveConfirmation({ id, nonce, decision, allowRule: Boolean(allowRule) });
   });
 
+  bus.onClient('suggestion_response', ({ id, kind, decision }) => {
+    try {
+      if (kind === 'routine') {
+        triggers.suggestionResponse({ id, kind, decision });
+        return;
+      }
+      const numericId = Number(String(id ?? '').replace(/^[a-z]+:/, ''));
+      miner.decideProposal(kind, numericId, decision);
+    } catch (err) {
+      log.warn(`suggestion_response failed: ${err.message}`);
+    }
+  });
+
   bus.onClient('set_silent_mode', ({ value }) => {
     store.saveConfig({ live: { silent_mode: value } });
     live.setSilentMode(value);
@@ -772,10 +955,16 @@ function createNeroServer({
     gate.abortPendingConfirmations();
     gate.resetTurnTaint();
 
-    // (4) Clear trigger queue and pause triggers (wired in Session 3)
+    // (4) Clear trigger queue and pause triggers
     if (typeof onPauseTriggers === 'function') {
       try {
         await onPauseTriggers(reason);
+      } catch {
+        /* ignore */
+      }
+    } else {
+      try {
+        triggers.pauseAll(reason);
       } catch {
         /* ignore */
       }
@@ -819,7 +1008,11 @@ function createNeroServer({
     const cfg = store.loadConfig();
     const timeline = memory.pruneTimeline(cfg.privacy.timeline_retention_days);
     const calls = telemetry.pruneTelemetry(cfg.privacy.telemetry_retention_days);
-    if (timeline || calls) log.info(`retention prune: ${timeline} timeline, ${calls} telemetry rows`);
+    const activity = observer.pruneActivity(cfg.privacy.activity_retention_days);
+    const minerRuns = miner.pruneRuns(180);
+    if (timeline || calls || activity || minerRuns) {
+      log.info(`retention prune: ${timeline} timeline, ${calls} telemetry, ${activity} activity, ${minerRuns} miner runs`);
+    }
   }
 
   let pruneTimer = null;
@@ -856,6 +1049,16 @@ function createNeroServer({
     pruneTimer = setInterval(pruneNow, 24 * 60 * 60 * 1000);
     pruneTimer.unref?.();
 
+    if (startBackgroundJobs) {
+      miner.start({
+        getIdleSec: () => {
+          const idle = Number(native.getActiveWindow?.()?.idle_sec);
+          return Number.isFinite(idle) ? idle : 0;
+        },
+      });
+      triggers.start();
+    }
+
     if (keyPool.hasKeys()) {
       modelCheckPromise = brain.checkConfiguredModels(listModelsFn ? { listModelsFn } : {});
       if (listModelsFn) await modelCheckPromise;
@@ -868,6 +1071,9 @@ function createNeroServer({
 
   async function close() {
     if (pruneTimer) clearInterval(pruneTimer);
+    triggers.stop();
+    miner.stop();
+    observer.close();
     await live.close();
     await mcp.disconnectAll();
     await browser.closeAll();
@@ -900,6 +1106,9 @@ function createNeroServer({
     memory,
     telemetry,
     persona,
+    observer,
+    miner,
+    triggers,
     gate,
     tools,
     browser,

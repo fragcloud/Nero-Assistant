@@ -14,6 +14,7 @@ process.env.NERO_ECHO_LOGS = '0';
 
 const paths = require('../server/paths');
 const { createNeroServer } = require('../server/index');
+const { getDb } = require('../server/db');
 
 const FULL_KEY = `AIza${'S'.repeat(31)}TAIL`;
 let nero;
@@ -204,13 +205,118 @@ test('data export and wipe scopes', async () => {
   assert.equal(exported.status, 200);
   assert.ok(Array.isArray(exported.json.memories));
 
-  const unsupported = await request('/api/data/wipe', { method: 'POST', body: { scope: 'activity' } });
-  assert.equal(unsupported.status, 501);
+  const activity = await request('/api/data/wipe', { method: 'POST', body: { scope: 'activity' } });
+  assert.equal(activity.status, 200);
+  assert.equal(activity.json.scope, 'activity');
+  assert.ok(activity.json.deleted.activity >= 0);
+
+  const invalid = await request('/api/data/wipe', { method: 'POST', body: { scope: 'nonsense' } });
+  assert.equal(invalid.status, 400);
 
   const wiped = await request('/api/data/wipe', { method: 'POST', body: { scope: 'memories' } });
   assert.equal(wiped.status, 200);
   const after = await request('/api/memories');
   assert.equal(after.json.count, 0);
+
+  const all = await request('/api/data/wipe', { method: 'POST', body: { scope: 'all' } });
+  assert.equal(all.status, 200);
+  assert.equal(all.json.scope, 'all');
+});
+
+test('triggers CRUD is session-protected and validates cron specs', async () => {
+  const list = await request('/api/triggers');
+  assert.equal(list.status, 200);
+  assert.equal(list.json.paused, false);
+  assert.ok(Array.isArray(list.json.triggers));
+
+  const invalid = await request('/api/triggers', {
+    method: 'POST',
+    body: { type: 'schedule', spec: { cron: 'not a cron', action: { kind: 'notify', text: 'hi' } } },
+  });
+  assert.equal(invalid.status, 400);
+
+  const created = await request('/api/triggers', {
+    method: 'POST',
+    body: {
+      type: 'schedule',
+      spec: { cron: '0 9 * * *', action: { kind: 'notify', text: 'Morning check-in' } },
+      cooldown_sec: 600,
+    },
+  });
+  assert.equal(created.status, 201);
+  const id = created.json.trigger.id;
+  assert.equal(created.json.trigger.type, 'schedule');
+
+  const patched = await request(`/api/triggers/${id}`, { method: 'PATCH', body: { enabled: false } });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.json.trigger.enabled, false);
+
+  assert.equal((await request(`/api/triggers/${id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await request(`/api/triggers/${id}`, { method: 'DELETE' })).status, 404);
+});
+
+test('proposals and persona routes expose pending review state', async () => {
+  const db = getDb();
+  const at = new Date().toISOString();
+  nero.memory.remember({ fact: 'Miner habit proposal for the API test', source: 'miner', status: 'proposed' });
+  db.prepare(
+    `INSERT INTO persona_history (at, source, json, active, status) VALUES (?, 'miner', ?, 0, 'pending')`,
+  ).run(at, JSON.stringify({ base_tone: 'direct' }));
+  const hint = db
+    .prepare(
+      `INSERT INTO routing_hints (at, pattern, preferred_target, reason, status, active)
+       VALUES (?, 'api_test_hint', 'custom', 'api test', 'proposed', 0)`,
+    )
+    .run(at);
+
+  const pending = await request('/api/proposals?status=pending');
+  assert.equal(pending.status, 200);
+  assert.ok(pending.json.proposals.habit.some((item) => item.fact.includes('API test')));
+  assert.ok(pending.json.proposals.persona.length >= 1);
+  assert.ok(pending.json.proposals.routing.some((item) => item.id === Number(hint.lastInsertRowid)));
+
+  const decided = await request(`/api/proposals/routing/${hint.lastInsertRowid}/decision`, {
+    method: 'POST',
+    body: { decision: 'accept' },
+  });
+  assert.equal(decided.status, 200);
+  const active = db.prepare('SELECT active, status FROM routing_hints WHERE id = ?').get(hint.lastInsertRowid);
+  assert.equal(active.active, 1);
+  assert.equal(active.status, 'accepted');
+
+  const persona = await request('/api/persona');
+  assert.equal(persona.status, 200);
+  assert.ok(persona.json.history.length >= 1);
+  const pendingPersona = persona.json.history.find((row) => row.status === 'pending');
+  const reverted = await request('/api/persona/revert', { method: 'POST', body: { historyId: pendingPersona.id } });
+  assert.equal(reverted.status, 200);
+  assert.equal(reverted.json.persona.base_tone, 'direct');
+});
+
+test('WS suggestion_response accepts a habit proposal end-to-end', async () => {
+  const created = nero.memory.remember({
+    fact: 'WS habit proposal acceptance path',
+    source: 'miner',
+    status: 'proposed',
+  });
+  const { ws } = await openUiSocket();
+  ws.send(
+    JSON.stringify({
+      type: 'suggestion_response',
+      id: `habit:${created.memory.id}`,
+      kind: 'habit',
+      decision: 'accept',
+    }),
+  );
+  const startedAt = Date.now();
+  let status = null;
+  while (Date.now() - startedAt < 2000) {
+    status = getDb().prepare('SELECT status FROM memories WHERE id = ?').get(created.memory.id).status;
+    if (status === 'active') break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  ws.close();
+  assert.equal(status, 'active');
 });
 
 test('webhook requires the generated token', async () => {

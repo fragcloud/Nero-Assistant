@@ -715,11 +715,11 @@ function createLiveGateway({
   function buildSetupConfig(currentCfg, handleToUse) {
     const coreMemories = memory ? memory.coreMemories() : [];
     const systemPrompt = persona.buildDynamicSystemPrompt({
-      category: null,
-      mode: 'casual',
+      category: persona.getCategory?.() ?? null,
+      mode: persona.getMode?.() ?? 'casual',
       memories: coreMemories,
-      hints: [],
-      routingHints: [],
+      hints: persona.getTraceHints?.() ?? [],
+      routingHints: persona.getActiveRoutingHints?.() ?? [],
     });
 
     const silent = Boolean(currentCfg?.live?.silent_mode);

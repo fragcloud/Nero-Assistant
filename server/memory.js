@@ -127,7 +127,7 @@ function createMemoryEngine({ db = getDb(), getConfig = () => DEFAULT_CONFIG, no
   const stmt = {
     insert: db.prepare(`
       INSERT INTO memories (fact, normalized, category, tags, source, confidence, pinned, status, created_at, last_used_at)
-      VALUES (@fact, @normalized, @category, @tags, @source, @confidence, @pinned, 'active', @created_at, @last_used_at)
+      VALUES (@fact, @normalized, @category, @tags, @source, @confidence, @pinned, @status, @created_at, @last_used_at)
     `),
     byNormalized: db.prepare('SELECT * FROM memories WHERE normalized = ?'),
     byId: db.prepare('SELECT * FROM memories WHERE id = ?'),
@@ -223,13 +223,14 @@ function createMemoryEngine({ db = getDb(), getConfig = () => DEFAULT_CONFIG, no
    * -> merge into the existing row; otherwise insert. Returns the top 3 similar
    * memories so the model can update/forget contradictions.
    */
-  function remember({ fact, category = 'fact', tags = [], source = 'user', pinned = false, confidence = 0.7 } = {}) {
+  function remember({ fact, category = 'fact', tags = [], source = 'user', pinned = false, confidence = 0.7, status = 'active' } = {}) {
     const raw = String(fact ?? '').trim();
     if (!raw) {
       const err = new Error('fact is required');
       err.code = 'INVALID_FACT';
       throw err;
     }
+    const memoryStatus = ['active', 'proposed', 'archived'].includes(status) ? status : 'active';
     const text = scrub(raw);
     const normalized = normalize(text);
     if (!normalized) {
@@ -280,6 +281,7 @@ function createMemoryEngine({ db = getDb(), getConfig = () => DEFAULT_CONFIG, no
       source,
       confidence,
       pinned: pinned ? 1 : 0,
+      status: memoryStatus,
       created_at: ts,
       last_used_at: ts,
     });
