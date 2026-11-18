@@ -84,6 +84,15 @@ const R3_DENY_PATTERNS = [
   /\b(?:set-mppreference|add-mppreference|remove-mppreference)\b/i,
   /\bnetsh(?:\.exe)?\s+(?:advfirewall|firewall|interface|wlan\s+export)\b/i,
   /\b(?:stop-computer|restart-computer|shutdown)(?:\.exe)?\b/i,
+  // Signed-binary proxies / LOLBins: no unattended use is legitimate.
+  /\b(?:mshta|wmic|rundll32|regsvr32|installutil|msbuild|cscript|wscript)(?:\.exe)?\b/i,
+  /\bbitsadmin(?:\.exe)?\b/i,
+  /\bfsutil(?:\.exe)?\b[\s\S]*?\b(?:deletejournal|set|dirty|repair|usn)\b/i,
+  /\bwevtutil(?:\.exe)?\b[\s\S]*?\b(?:cl|clear-log)\b/i,
+  // Piping or chaining into a destructive cmdlet/write action.
+  /(?:\||;|&&)\s*(?:remove-item|rm|ri|del|erase|rd|rmdir|clear-content|set-content|out-file)(?:\.exe)?\b/i,
+  // Redirecting into an executable/script and then running it is a cradle.
+  /(?:^|[\s;|&])>>?\s*[^\s|&;]+\.(?:cmd|bat|ps1|vbs|js|jse|wsf|hta|exe|dll|scr)\b/i,
 ];
 
 const R1_SIMPLE_COMMANDS = new Set([
@@ -368,7 +377,7 @@ function isSensitiveBlockedPath(candidatePath, realHome, realNeroHome, action) {
     }
   }
 
-  // 4. Other users' home directories (e.g. C:\Users\OtherUser\...)
+  // 4. Other users' home directories under the same users root.
   const usersRoot = path.dirname(normHome);
   const homeBase = path.basename(normHome);
   if (path.basename(usersRoot) === 'users' && norm.startsWith(`${usersRoot}\\`)) {

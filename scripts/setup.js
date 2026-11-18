@@ -1,14 +1,16 @@
 'use strict';
 
 /**
- * Idempotent installer (Session 1 §7).
+ * Idempotent installer (Session 1 §7, extended in Session 5 §3.3).
  *
  * 1. Warns loudly on a Node version where better-sqlite3 prebuilds may be missing.
  * 2. Creates ~/.nero (+ templates) and auto-generates NERO_WEBHOOK_TOKEN.
  * 3. Installs pinned npm deps into ./node_modules.
  * 4. Creates ./.venv and installs native/requirements.txt (never `sounddevice`).
+ * 5. Downloads the pinned `nero-ui.exe` + `SHA256SUMS` and verifies SHA-256
+ *    before installing to ./bin. Any failure keeps the browser fallback.
  *
- * Flags: --force (reinstall npm + pip), --skip-python.
+ * Flags: --force (reinstall npm + pip), --skip-python, --skip-ui.
  */
 
 const crypto = require('node:crypto');
@@ -19,6 +21,7 @@ const dotenv = require('dotenv');
 
 const paths = require('../server/paths');
 const { writeEnvFile } = require('../server/keys');
+const { installUiBinary } = require('./lib/ui-binary');
 
 const ROOT = paths.ROOT;
 const VENV_DIR = path.join(ROOT, '.venv');
@@ -145,13 +148,53 @@ function installPythonDeps() {
   return true;
 }
 
-function main() {
+async function fetchUiBinary() {
+  if (flags.has('--skip-ui')) {
+    info('--skip-ui: not downloading nero-ui.exe (browser fallback stays available)');
+    return { ok: false, reason: 'skipped' };
+  }
+  if (process.platform !== 'win32') {
+    info('not Windows: skipping nero-ui.exe download');
+    return { ok: false, reason: 'unsupported_platform' };
+  }
+  let packageJson;
+  try {
+    packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  } catch (err) {
+    warn(`could not read package.json (${err.message}); skipping UI download`);
+    return { ok: false, reason: 'package_json_unreadable' };
+  }
+
+  const version = packageJson?.nero?.ui?.version || packageJson.version || '?';
+  info(`verifying prebuilt UI v${version} (nero-ui.exe + SHA256SUMS)…`);
+  const result = await installUiBinary({ root: ROOT, packageJson });
+  if (result.ok) {
+    if (result.reason === 'already_verified') {
+      info('bin/nero-ui.exe already matches the published SHA-256');
+    } else {
+      info(`installed bin/nero-ui.exe (SHA-256 ${String(result.sha256).slice(0, 12)}…)`);
+    }
+  } else {
+    warn(
+      `UI binary not installed (${result.reason}${result.error ? `: ${result.error}` : ''}); ` +
+        'the launcher will open the browser UI instead.',
+    );
+  }
+  return result;
+}
+
+async function main() {
   info('NERO 3.1 setup');
   checkNodeVersion();
   seedHome();
   ensureWebhookToken();
   const npmOk = installNodeDeps();
   const pyOk = installPythonDeps();
+
+  const ui = await fetchUiBinary().catch((err) => {
+    warn(`UI download skipped: ${err.message}`);
+    return { ok: false, reason: 'error' };
+  });
 
   info('');
   info(`config:      ${paths.CONFIG_PATH}`);
@@ -160,9 +203,13 @@ function main() {
   info(`runtime:     ${paths.RUNTIME_PATH}`);
   info(`npm deps:    ${npmOk ? 'ok' : 'FAILED'}`);
   info(`python deps: ${pyOk ? 'ok' : 'skipped/failed (needed from session 2b)'}`);
+  info(`ui binary:   ${ui.ok ? 'verified' : `browser fallback (${ui.reason})`}`);
   info('');
-  info('Next: add GEMINI_API_KEY_1 to ~/.nero/.env (optional for S1), then run `npm start`.');
+  info('Next: add GEMINI_API_KEY_1 to ~/.nero/.env, then run `npm start` or launcher\\start-nero.cmd.');
   if (!npmOk) process.exitCode = 1;
 }
 
-main();
+main().catch((err) => {
+  console.error(`[setup] fatal: ${err.stack || err.message}`);
+  process.exitCode = 1;
+});

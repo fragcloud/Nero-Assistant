@@ -4,6 +4,10 @@
   "private": true,
   "description": "NERO 3.1 — a lightweight personal AI desktop assistant (Windows only).",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fragcloud/Nero-Assistant.git"
+  },
   "main": "server/index.js",
   "engines": {
     "node": ">=22 <25"
@@ -14,7 +18,15 @@
     "dev-client": "node scripts/dev-client.js",
     "test": "node --test",
     "check": "node scripts/check.js",
+    "secret-scan": "node scripts/secret-scan.js",
+    "bump": "node scripts/bump-version.js",
     "icons": "node scripts/gen-icons.js"
+  },
+  "nero": {
+    "ui": {
+      "version": "3.1.0",
+      "repository": "fragcloud/Nero-Assistant"
+    }
   },
   "dependencies": {
     "@google/genai": "3.4.0",

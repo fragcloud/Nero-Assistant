@@ -1208,6 +1208,13 @@ textarea { resize: vertical; font-family: Consolas, "Cascadia Mono", monospace; 
   margin-top: 8px;
 }
 
+/* A lone field (e.g. Custom LLM API key) should use the row width, not shrink
+   to its content width and clip the placeholder. */
+.inline-row > input:only-child,
+.inline-row > select:only-child {
+  flex: 1 1 auto;
+}
+
 .inline-label {
   display: inline-flex;
   align-items: center;

@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish (vX.Y.Z)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows-shell:
+    name: Build nero-ui.exe + publish
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Resolve release tag
+        id: release
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ github.ref_name }}" }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+') { throw "Invalid release tag: $tag" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Verify tag matches package.json
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $expected = "v$($pkg.version)"
+          if ("${{ steps.release.outputs.tag }}" -ne $expected) {
+            throw "Tag ${{ steps.release.outputs.tag }} does not match package.json version $expected"
+          }
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Syntax check
+        run: node scripts/check.js
+
+      - name: Secret / PII scan
+        run: node scripts/secret-scan.js
+
+      - name: Node tests (no API keys, fakes only)
+        run: node --test
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      # `--no-bundle` skips NSIS/WiX installers: the release ships the portable
+      # nero-ui.exe plus SHA256SUMS, matching scripts/setup.js.
+      # Optional code signing: add a certificate step before staging
+      # (signtool.exe sign /fd SHA256 /tr <timestamp-url> /td SHA256 /f <pfx>).
+      - name: Build shell
+        run: cargo tauri build --no-bundle
+
+      - name: Stage binary + SHA256SUMS
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Copy-Item src-tauri/target/release/nero-ui.exe bin/nero-ui.exe -Force
+          $hash = (Get-FileHash bin/nero-ui.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  nero-ui.exe" | Out-File -Encoding ascii -NoNewline SHA256SUMS
+          Write-Host "SHA-256: $hash"
+          Get-Content SHA256SUMS
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.release.outputs.tag }}"
+          $existing = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag bin/nero-ui.exe SHA256SUMS --clobber
+          } else {
+            gh release create $tag bin/nero-ui.exe SHA256SUMS --title "NERO $tag" --notes "See CHANGELOG.md for details. Verify the download with SHA256SUMS before launching." --verify-tag
+          }
