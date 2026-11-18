@@ -57,7 +57,7 @@ fn runtime_endpoint() -> Option<(u16, String)> {
         .or_else(|| {
             read_json(&nero_home().join("config.json"))
                 .and_then(|config| config.get("server").and_then(|server| server.get("port")).cloned())
-                .and_then(Value::as_u64)
+                .and_then(|v| v.as_u64())
                 .map(|value| value as u16)
         })?;
     Some((port, String::new()))
