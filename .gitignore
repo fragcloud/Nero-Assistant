@@ -6,8 +6,6 @@ bin/
 .venv/
 node_modules/
 runtime.json
-plan/
 npm-debug.log*
 *.log
 src-tauri/target/
-plan/ 
