@@ -141,6 +141,23 @@ test('GET /api/settings never returns a full key', async () => {
   assert.equal(res.json.secrets.NERO_WEBHOOK_TOKEN.startsWith('****'), true);
 });
 
+test('GET /api/timeline returns recent persisted turns in chronological order with a bounded limit', async () => {
+  const firstId = nero.memory.appendTimeline({ role: 'user', text: 'persisted question' });
+  const secondId = nero.memory.appendTimeline({ role: 'assistant', text: 'persisted answer' });
+
+  const res = await request('/api/timeline?limit=1');
+  assert.equal(res.status, 200);
+  assert.equal(res.json.count, 1);
+  assert.deepEqual(res.json.timeline.map(({ id, role, text }) => ({ id, role, text })), [
+    { id: secondId, role: 'assistant', text: 'persisted answer' },
+  ]);
+  assert.ok(secondId > firstId);
+
+  const capped = await request('/api/timeline?limit=99999');
+  assert.equal(capped.status, 200);
+  assert.ok(capped.json.timeline.length <= 100);
+});
+
 test('PUT /api/settings validates and hot-applies config', async () => {
   const invalid = await request('/api/settings', { method: 'PUT', body: { config: { screen_share: { local_fps: 99 } } } });
   assert.equal(invalid.status, 400);

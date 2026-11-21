@@ -571,6 +571,22 @@ function upsertTranscript({ id, role, text, final, timelineId, provider, model }
   scrollFeed();
 }
 
+async function loadTimeline() {
+  const data = await api('/api/timeline?limit=50');
+  for (const row of data.timeline || []) {
+    if (!row || !['user', 'assistant'].includes(row.role)) continue;
+    upsertTranscript({
+      id: `timeline:${row.id}`,
+      role: row.role,
+      text: String(row.text || ''),
+      final: true,
+      timelineId: row.id,
+      provider: row.meta?.provider,
+      model: row.meta?.model,
+    });
+  }
+}
+
 function upsertStreamChunk({ id, text, done, provider, model }) {
   let entry = ui.messages.find((item) => item.id === `stream:${id}`);
   if (!entry) {
@@ -2446,6 +2462,7 @@ async function boot() {
     const settings = await api('/api/settings');
     applySettings(settings);
     applySettingsToAllForms();
+    await loadTimeline();
     refreshDevices().catch(() => {});
     maybeShowOnboarding();
   } catch (error) {

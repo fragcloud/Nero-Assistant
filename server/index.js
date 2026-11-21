@@ -457,6 +457,12 @@ function createNeroServer({
     res.json(maskedSettings());
   });
 
+  api.get('/timeline', (req, res) => {
+    const limit = Math.min(100, Math.max(1, toInt(req.query.limit, 50)));
+    const timeline = memory.getTimeline(limit);
+    res.json({ timeline, count: timeline.length });
+  });
+
   api.put('/settings', async (req, res) => {
     const body = req.body || {};
     const changed = [];

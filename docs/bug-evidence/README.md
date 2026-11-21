@@ -14,6 +14,14 @@ The screenshot below was captured from the live local server after a clean Node 
 
 ![Nero running after the fixes](nero-running-after-fix.png)
 
+## Persisted conversation disappeared after reload
+
+Live testing with a real Gemini key exposed another mismatch: the backend timeline still contained the user and assistant turns after a reload, but the conversation drawer rendered empty. That also made the existing Rewind action unavailable until a new turn was sent.
+
+The server now exposes a session-protected, bounded recent-timeline endpoint. The UI hydrates at most 50 redacted turns during boot and restores Rewind for persisted user turns. The screenshot below was captured after restarting the server; the earlier `NERO_OK` exchange is visible again.
+
+![Timeline restored after the fix](timeline-restored-after-fix.png)
+
 ## Other reproduced defects fixed in this branch
 
 | Area | Failure | Fix |
@@ -24,11 +32,12 @@ The screenshot below was captured from the live local server after a clean Node 
 | Configuration | One invalid field could invalidate the complete configuration, and unknown secret-like fields could persist. | Repair known fields individually, preserve safe custom fields, and reject/remove secret-like config keys. |
 | Settings side effects | A failed native hot-apply could leave the saved config changed. | Roll the config back atomically when a required side effect fails. |
 | Server restart | An open UI kept the old session token and produced repeated unauthorized requests. | Reload once when a protected request reports an invalid session so the new token is injected. |
+| Conversation reload | Persisted timeline turns disappeared from the drawer after reload, also hiding Rewind. | Fetch a bounded protected timeline during boot and render the saved turns chronologically. |
 | Test shutdown | A confirmation timeout kept the Node test process alive. | Allow the timer to be unreferenced after it is scheduled. |
 
 ## Verification performed
 
-- JavaScript: 194 tests passed.
+- JavaScript: 196 tests passed.
 - Python native helper: 7 tests passed.
 - Syntax check: 61/61 JavaScript files passed.
 - Secret scan: 103 publishable files passed.

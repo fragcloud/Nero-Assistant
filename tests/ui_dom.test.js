@@ -36,6 +36,12 @@ test('UI refreshes once when a server restart invalidates its session token', ()
   assert.match(app, /location\.reload\(\)/);
 });
 
+test('UI restores the persisted timeline after reload', () => {
+  assert.match(app, /api\('\/api\/timeline\?limit=50'\)/);
+  assert.match(app, /id: `timeline:\$\{row\.id\}`/);
+  assert.match(app, /await loadTimeline\(\)/);
+});
+
 test('public UI contains no hardcoded model IDs, ports or API keys', () => {
   const files = [
     'public/index.html',
