@@ -86,6 +86,32 @@ function run(command, args, options = {}) {
   return result.status === 0;
 }
 
+function resolveGitHubToken() {
+  const explicit = String(process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+  if (explicit) return explicit;
+
+  const origin = spawnSync('git', ['config', '--get', 'remote.origin.url'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  const username = String(origin.stdout || '').trim().match(/^https:\/\/([^@/]+)@github\.com\//i)?.[1] || '';
+  const credentialInput = ['protocol=https', 'host=github.com', ...(username ? [`username=${username}`] : []), '', ''].join('\n');
+  const credential = spawnSync('git', ['credential', 'fill'], {
+    cwd: ROOT,
+    input: credentialInput,
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, GCM_INTERACTIVE: 'Never' },
+  });
+  if (credential.status !== 0) return '';
+  for (const line of String(credential.stdout || '').split(/\r?\n/)) {
+    const separator = line.indexOf('=');
+    if (separator > 0 && line.slice(0, separator) === 'password') return line.slice(separator + 1).trim();
+  }
+  return '';
+}
+
 function installNodeDeps() {
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const hasLock = fs.existsSync(path.join(ROOT, 'package-lock.json'));
@@ -164,7 +190,9 @@ async function fetchUiBinary() {
 
   const version = packageJson?.nero?.ui?.version || packageJson.version || '?';
   info(`verifying prebuilt UI v${version} (nero-ui.exe + SHA256SUMS)…`);
-  const result = await installUiBinary({ root: ROOT, packageJson });
+  const githubToken = resolveGitHubToken();
+  if (githubToken) info('using authenticated GitHub release access');
+  const result = await installUiBinary({ root: ROOT, packageJson, githubToken });
   if (result.ok) {
     if (result.reason === 'already_verified') {
       info('bin/nero-ui.exe already matches the published SHA-256');
