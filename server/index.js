@@ -247,6 +247,16 @@ function createNeroServer({
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
+  app.use((req, res, next) => {
+    res.set({
+      'Content-Security-Policy':
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+    });
+    next();
+  });
   app.use(express.json({ limit: '64kb' }));
 
   function broadcastBinary(frame) {
@@ -457,13 +467,23 @@ function createNeroServer({
     res.json(maskedSettings());
   });
 
+  api.get('/timeline', (req, res) => {
+    const limit = Math.min(100, Math.max(1, toInt(req.query.limit, 50)));
+    const timeline = memory.getTimeline(limit);
+    res.json({ timeline, count: timeline.length });
+  });
+
   api.put('/settings', async (req, res) => {
     const body = req.body || {};
     const changed = [];
+    let rollbackConfig = null;
+    let configSaved = false;
     try {
       if (body.config && typeof body.config === 'object') {
         const before = store.loadConfig();
+        rollbackConfig = before;
         store.saveConfig(body.config);
+        configSaved = true;
         const after = store.loadConfig();
         changed.push(...Object.keys(body.config));
         if (before.live.silent_mode !== after.live.silent_mode) live.setSilentMode(after.live.silent_mode);
@@ -487,6 +507,21 @@ function createNeroServer({
         changed.push(...result.updated);
       }
     } catch (err) {
+      if (configSaved && rollbackConfig) {
+        try {
+          const failedConfig = store.loadConfig();
+          store.saveConfig(rollbackConfig);
+          native.syncConfig?.(rollbackConfig);
+          if (failedConfig.screen_share.enabled !== rollbackConfig.screen_share.enabled) {
+            await native.setScreenShare(rollbackConfig.screen_share.enabled);
+          }
+          if (failedConfig.mcp.enabled !== rollbackConfig.mcp.enabled) {
+            await mcp.syncAll();
+          }
+        } catch (rollbackError) {
+          log.error(`settings rollback failed: ${rollbackError.message}`);
+        }
+      }
       const status = err.code === 'INVALID_CONFIG' ? 400 : 500;
       res.status(status).json({ error: err.message, details: err.errors || null });
       return;
@@ -772,6 +807,7 @@ function createNeroServer({
       return;
     }
     const html = fs.readFileSync(file, 'utf8').replaceAll('__NERO_SESSION_TOKEN__', sessionToken);
+    res.set('Cache-Control', 'no-store');
     res.type('html').send(html);
   });
   app.use(express.static(PUBLIC_DIR, { index: false }));
@@ -1149,8 +1185,7 @@ function createNeroServer({
     // (7) Mute mic
     live.setMute(true);
 
-    // (8) Emit `state` (`confirm_resolved` emitted in step 3)
-    bus.emit('state', { state: 'idle', reason: 'emergency_stop' });
+    // (8) `live.abortAll()` emits the terminal state (`confirm_resolved` emitted in step 3).
 
     // (9) Write audit entry
     log.appendAction({

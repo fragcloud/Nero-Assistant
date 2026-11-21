@@ -745,7 +745,6 @@ function createGate({
           }),
         );
       }, confirmTimeoutMs);
-      timer?.unref?.();
 
       if (signal) {
         if (signal.aborted) {

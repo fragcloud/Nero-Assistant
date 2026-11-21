@@ -110,6 +110,17 @@ test('resolveReleaseUrls builds GitHub asset URLs and rejects insecure hosts', (
   );
 });
 
+test('installer bootstraps before loading npm modules and preserves the bundled SQLite prebuild flag', () => {
+  const setup = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'setup.js'), 'utf8');
+  const header = setup.split('function ensureWebhookToken')[0];
+  const lock = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package-lock.json'), 'utf8'));
+
+  assert.doesNotMatch(header, /require\(['"]dotenv['"]\)/);
+  assert.match(setup, /const npmOk = installNodeDeps\(\);[\s\S]*ensureWebhookToken\(\)/);
+  assert.doesNotMatch(setup, /node_modules present, skipping npm install/);
+  assert.equal(lock.packages['node_modules/better-sqlite3'].gypfile, false);
+});
+
 test('installUiBinary installs only verified bytes, is idempotent, and never touches a bad existing file', async () => {
   const root = makeRoot();
   const binary = Buffer.from('MZ fake nero shell');
@@ -146,6 +157,51 @@ test('installUiBinary installs only verified bytes, is idempotent, and never tou
   assert.equal(mismatch.reason, 'checksum_mismatch');
   assert.equal(fs.readFileSync(target, 'utf8'), 'existing-but-wrong', 'an unverified download must not replace a file');
   assert.equal(fs.existsSync(`${target}.part`), false);
+});
+
+test('installUiBinary uses authenticated GitHub API asset URLs for private releases', async () => {
+  const root = makeRoot();
+  const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const binary = Buffer.from('MZ private release shell');
+  const checksum = sha256(binary);
+  const releaseUrl = 'https://api.github.com/repos/fragcloud/Nero-Assistant/releases/tags/v3.1.0';
+  const checksumsUrl = 'https://api.github.com/repos/fragcloud/Nero-Assistant/releases/assets/101';
+  const binaryUrl = 'https://api.github.com/repos/fragcloud/Nero-Assistant/releases/assets/102';
+  const requests = [];
+  const fetchFn = async (url, options = {}) => {
+    requests.push({ url: String(url), headers: options.headers || {} });
+    const routes = {
+      [releaseUrl]: JSON.stringify({
+        assets: [
+          { name: 'SHA256SUMS', url: checksumsUrl },
+          { name: 'nero-ui.exe', url: binaryUrl },
+        ],
+      }),
+      [checksumsUrl]: `${checksum}  nero-ui.exe\n`,
+      [binaryUrl]: binary,
+    };
+    const route = routes[String(url)];
+    if (route === undefined) return { ok: false, status: 404, headers: { get: () => null } };
+    const body = Buffer.isBuffer(route) ? route : Buffer.from(route);
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: (name) => (String(name).toLowerCase() === 'content-length' ? String(body.length) : null) },
+      async arrayBuffer() {
+        return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+      },
+    };
+  };
+
+  const result = await installUiBinary({ root, packageJson, fetchFn, githubToken: 'test-token' });
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, 'installed');
+  assert.deepEqual(requests.map((request) => request.url), [releaseUrl, checksumsUrl, binaryUrl]);
+  assert.equal(requests[0].headers.Accept, 'application/vnd.github+json');
+  assert.equal(requests[1].headers.Accept, 'application/octet-stream');
+  assert.equal(requests[2].headers.Accept, 'application/octet-stream');
+  assert.equal(requests.every((request) => request.headers.Authorization === 'Bearer test-token'), true);
+  assert.equal(sha256(fs.readFileSync(result.path)), checksum);
 });
 
 test('installUiBinary reports offline, missing checksum and verify-only failures without throwing', async () => {
@@ -204,7 +260,9 @@ test('version helpers parse, compare and bump every release file', () => {
 
 test('secret scan flags live-looking keys and real home paths but allows fixtures and placeholders', () => {
   const liveGemini = 'AIza0123456789abcdefghijABCDEFGHIJKLMNO';
+  const liveGeminiAuth = `AQ.${'Ab8RN6JmMNhw88QOyGOYQqWcvLIK0Gw2Cf2qTWImPVQnJVuvA'}`;
   assert.equal(scanText(`key: ${liveGemini}`, 'server/example.js').length, 1);
+  assert.equal(scanText(`key: ${liveGeminiAuth}`, 'server/example.js')[0].pattern, 'gemini_auth_key');
   assert.equal(scanText(`key: AIza${'S'.repeat(35)}`, 'server/example.js').length, 0);
   assert.equal(scanText(`key: ${liveGemini}`, 'tests/example.test.js').length, 0, 'test fixtures are exempt from key patterns');
   assert.equal(scanText(`key: ${liveGemini}`, 'tests/example.test.js', { includeFixtures: true }).length, 1);

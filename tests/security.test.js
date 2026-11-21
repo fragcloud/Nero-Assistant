@@ -36,6 +36,7 @@ async function withApp(configure, run) {
 
 test('redactSensitive scrubs Gemini, OpenAI, GitHub, Bearer, .env, PEM and long numbers', () => {
   const gemini = `AIza${'A'.repeat(35)}`;
+  const geminiAuth = `AQ.${'Ab8RN6JmMNhw88QOyGOYQqWcvLIK0Gw2Cf2qTWImPVQnJVuvA'}`;
   const openai = 'sk-proj-abcdefghijklmnop1234567890';
   const github = `ghp_${'a'.repeat(30)}`;
   const bearer = 'Bearer abcdefghijklmnopqrstuvwxyz123456';
@@ -44,6 +45,7 @@ test('redactSensitive scrubs Gemini, OpenAI, GitHub, Bearer, .env, PEM and long 
   const card = '4111 1111 1111 1111';
 
   assert.equal(security.redactSensitive(gemini), '[REDACTED:GEMINI_KEY]');
+  assert.equal(security.redactSensitive(geminiAuth), '[REDACTED:GEMINI_AUTH_KEY]');
   assert.equal(security.redactSensitive(openai), '[REDACTED:OPENAI_KEY]');
   assert.equal(security.redactSensitive(github), '[REDACTED:GITHUB_TOKEN]');
   assert.match(security.redactSensitive(bearer), /^Bearer \[REDACTED:AUTH_HEADER\]$/);

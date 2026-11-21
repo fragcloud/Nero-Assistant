@@ -28,8 +28,9 @@ function redactSensitive(input) {
     REDACTED('PRIVATE_KEY'),
   );
 
-  // Google / Gemini keys.
+  // Google / Gemini standard and authorization keys.
   text = text.replace(/AIza[0-9A-Za-z_-]{35}/g, REDACTED('GEMINI_KEY'));
+  text = text.replace(/\bAQ\.[0-9A-Za-z_-]{40,}(?![0-9A-Za-z_-])/g, REDACTED('GEMINI_AUTH_KEY'));
 
   // OpenAI, Anthropic and other `sk-` style keys.
   text = text.replace(/\bsk-(?:ant-)?[A-Za-z0-9_-]{16,}\b/g, REDACTED('OPENAI_KEY'));

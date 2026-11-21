@@ -134,7 +134,7 @@ const BOOLEANS = [
 // Unknown keys are preserved; these are the ones we know how to validate.
 const KNOWN_PATHS = new Set(['config_version', 'skills.enabled', 'apps', 'hotkeys', 'screen_share.privacy']);
 
-const SECRET_KEY_RE = /^(api[_-]?key|apikey|secret|password|passwd|token|internal_token|session_token)$/i;
+const SECRET_KEY_RE = /(?:^|[_-])(?:api[_-]?key|apikey|secret|password|passwd|token)(?=$|[_\-\d])/i;
 
 function getPath(obj, dotted) {
   return dotted.split('.').reduce((acc, key) => (acc == null ? undefined : acc[key]), obj);
@@ -142,6 +142,11 @@ function getPath(obj, dotted) {
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isSecretKeyName(key) {
+  const normalized = String(key || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2');
+  return SECRET_KEY_RE.test(normalized);
 }
 
 /** Deep-merge patch over base (arrays replace). Returns a new object. */
@@ -159,10 +164,66 @@ function collectSecretKeys(value, trail = []) {
   const found = [];
   if (!isPlainObject(value)) return found;
   for (const [key, child] of Object.entries(value)) {
-    if (SECRET_KEY_RE.test(key)) found.push([...trail, key].join('.'));
+    if (isSecretKeyName(key)) found.push([...trail, key].join('.'));
     if (isPlainObject(child)) found.push(...collectSecretKeys(child, [...trail, key]));
   }
   return found;
+}
+
+function stripSecretKeys(value) {
+  if (Array.isArray(value)) return value.map(stripSecretKeys);
+  if (!isPlainObject(value)) return value;
+  const clean = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (!isSecretKeyName(key)) clean[key] = stripSecretKeys(child);
+  }
+  return clean;
+}
+
+function deletePath(value, dotted) {
+  const parts = dotted.split('.');
+  const leaf = parts.pop();
+  let target = value;
+  for (const part of parts) {
+    if (!isPlainObject(target?.[part])) return;
+    target = target[part];
+  }
+  if (target && leaf) delete target[leaf];
+}
+
+function repairConfig(value) {
+  const repaired = isPlainObject(value) ? stripSecretKeys(value) : {};
+  repaired.config_version = CURRENT_CONFIG_VERSION;
+
+  for (const [dotted, [min, max]] of Object.entries(RANGES)) {
+    const candidate = getPath(repaired, dotted);
+    if (candidate !== undefined && (typeof candidate !== 'number' || !Number.isFinite(candidate) || candidate < min || candidate > max)) {
+      deletePath(repaired, dotted);
+    }
+  }
+  for (const [dotted, allowed] of Object.entries(ENUMS)) {
+    const candidate = getPath(repaired, dotted);
+    if (candidate !== undefined && !allowed.includes(candidate)) deletePath(repaired, dotted);
+  }
+  for (const dotted of BOOLEANS) {
+    const candidate = getPath(repaired, dotted);
+    if (candidate !== undefined && typeof candidate !== 'boolean') deletePath(repaired, dotted);
+  }
+
+  if (repaired.hotkeys !== undefined && !isPlainObject(repaired.hotkeys)) {
+    delete repaired.hotkeys;
+  } else if (isPlainObject(repaired.hotkeys)) {
+    for (const name of ['ptt', 'dictate', 'interrupt', 'emergency']) {
+      const candidate = repaired.hotkeys[name];
+      if (candidate !== undefined && (typeof candidate !== 'string' || candidate.trim() === '')) delete repaired.hotkeys[name];
+    }
+  }
+  for (const dotted of ['skills.enabled', 'screen_share.privacy.process_blacklist', 'screen_share.privacy.title_patterns']) {
+    const candidate = getPath(repaired, dotted);
+    if (candidate !== undefined && !Array.isArray(candidate)) deletePath(repaired, dotted);
+  }
+
+  return deepMerge(DEFAULT_CONFIG, repaired);
 }
 
 /**
@@ -284,14 +345,16 @@ function createConfigStore({ configPath = paths.CONFIG_PATH, emit = () => {}, lo
   function loadConfig({ force = false } = {}) {
     if (cached && !force) return cached;
     const { config: fileConfig, changed } = readFileConfig();
-    const beforeVersion = fileConfig.config_version || 0;
-    const migrated = migrateConfig(fileConfig, log);
-    const merged = deepMerge(DEFAULT_CONFIG, migrated);
-    merged.config_version = CURRENT_CONFIG_VERSION;
-    const errors = validateConfig(merged);
+    const safeFileConfig = isPlainObject(fileConfig) ? fileConfig : {};
+    const beforeVersion = safeFileConfig.config_version || 0;
+    const migrated = migrateConfig(safeFileConfig, log);
+    const candidate = deepMerge(DEFAULT_CONFIG, migrated);
+    candidate.config_version = CURRENT_CONFIG_VERSION;
+    const errors = validateConfig(candidate);
     if (errors.length > 0) {
-      log('warn', `config validation warnings: ${errors.join('; ')}`);
+      log('warn', `config validation warnings repaired with defaults: ${errors.join('; ')}`);
     }
+    const merged = repairConfig(migrated);
     cached = merged;
     const differsFromDisk = JSON.stringify(fileConfig) !== JSON.stringify(merged);
     if (changed || beforeVersion !== CURRENT_CONFIG_VERSION || differsFromDisk) {

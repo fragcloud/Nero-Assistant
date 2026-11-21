@@ -84,7 +84,7 @@
 
         <form id="compose" class="compose" autocomplete="off">
           <button id="btn-memory" class="compose-btn" type="button" title="Memory &amp; habits" aria-label="Memory and habits">&#9776;</button>
-          <textarea id="text-input" class="compose-input" rows="1" placeholder="Ask Nero, or type a command…" aria-label="Message"></textarea>
+          <textarea id="text-input" class="compose-input" rows="1" maxlength="32000" placeholder="Ask Nero, or type a command…" aria-label="Message"></textarea>
           <button id="btn-send" class="compose-send" type="submit" title="Send">Send</button>
         </form>
       </section>
@@ -103,19 +103,19 @@
             <button id="settings-close" class="icon-btn" type="button" aria-label="Close settings">&#10005;</button>
           </div>
         </header>
-        <nav id="settings-tabs" class="tabs" aria-label="Settings sections">
-          <button type="button" class="tab is-active" data-tab="general">General</button>
-          <button type="button" class="tab" data-tab="keys">Keys &amp; Quota</button>
-          <button type="button" class="tab" data-tab="brain">Brain</button>
-          <button type="button" class="tab" data-tab="audio">Audio &amp; Screen</button>
-          <button type="button" class="tab" data-tab="memory">Memory</button>
-          <button type="button" class="tab" data-tab="persona">Persona</button>
-          <button type="button" class="tab" data-tab="automations">Automations</button>
-          <button type="button" class="tab" data-tab="skills">Skills &amp; MCP</button>
-          <button type="button" class="tab" data-tab="privacy">Privacy</button>
+        <nav id="settings-tabs" class="tabs" role="tablist" aria-label="Settings sections">
+          <button id="settings-tab-general" type="button" role="tab" aria-controls="settings-panel-general" aria-selected="true" class="tab is-active" data-tab="general">General</button>
+          <button id="settings-tab-keys" type="button" role="tab" aria-controls="settings-panel-keys" aria-selected="false" tabindex="-1" class="tab" data-tab="keys">Keys &amp; Quota</button>
+          <button id="settings-tab-brain" type="button" role="tab" aria-controls="settings-panel-brain" aria-selected="false" tabindex="-1" class="tab" data-tab="brain">Brain</button>
+          <button id="settings-tab-audio" type="button" role="tab" aria-controls="settings-panel-audio" aria-selected="false" tabindex="-1" class="tab" data-tab="audio">Audio &amp; Screen</button>
+          <button id="settings-tab-memory" type="button" role="tab" aria-controls="settings-panel-memory" aria-selected="false" tabindex="-1" class="tab" data-tab="memory">Memory</button>
+          <button id="settings-tab-persona" type="button" role="tab" aria-controls="settings-panel-persona" aria-selected="false" tabindex="-1" class="tab" data-tab="persona">Persona</button>
+          <button id="settings-tab-automations" type="button" role="tab" aria-controls="settings-panel-automations" aria-selected="false" tabindex="-1" class="tab" data-tab="automations">Automations</button>
+          <button id="settings-tab-skills" type="button" role="tab" aria-controls="settings-panel-skills" aria-selected="false" tabindex="-1" class="tab" data-tab="skills">Skills &amp; MCP</button>
+          <button id="settings-tab-privacy" type="button" role="tab" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1" class="tab" data-tab="privacy">Privacy</button>
         </nav>
         <div class="tab-panels">
-          <section class="panel" data-panel="general">
+          <section id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general" class="panel" data-panel="general">
             <h3>Identity &amp; voice</h3>
             <div class="field-grid">
               <label>Assistant name<input id="set-assistant-name" type="text" maxlength="40" /></label>
@@ -143,7 +143,7 @@
             </div>
           </section>
 
-          <section class="panel" data-panel="keys" hidden>
+          <section id="settings-panel-keys" role="tabpanel" aria-labelledby="settings-tab-keys" class="panel" data-panel="keys" hidden>
             <h3>API keys 1–5</h3>
             <p class="hint">Write-only fields. Existing keys show only their masked tail. Keys from the same cloud project share quota.</p>
             <div id="key-rows" class="key-rows"></div>
@@ -173,7 +173,7 @@
             </div>
           </section>
 
-          <section class="panel" data-panel="brain" hidden>
+          <section id="settings-panel-brain" role="tabpanel" aria-labelledby="settings-tab-brain" class="panel" data-panel="brain" hidden>
             <h3>Deep brain &amp; complexity router</h3>
             <div class="field-grid">
               <label>Provider
@@ -204,7 +204,7 @@
             <p class="hint">The test sends a generated solid shape and asks the model to name its color. Results set <code>vision_verified</code>.</p>
           </section>
 
-          <section class="panel" data-panel="audio" hidden>
+          <section id="settings-panel-audio" role="tabpanel" aria-labelledby="settings-tab-audio" class="panel" data-panel="audio" hidden>
             <h3>Devices</h3>
             <div class="field-grid">
               <label>Microphone<select id="set-input-device"></select></label>
@@ -258,7 +258,7 @@
             <p class="hint">Blacklists are best-effort and user-editable, not a guarantee. Fail-closed privacy checks still run before capture and encoding.</p>
           </section>
 
-          <section class="panel" data-panel="memory" hidden>
+          <section id="settings-panel-memory" role="tabpanel" aria-labelledby="settings-tab-memory" class="panel" data-panel="memory" hidden>
             <h3>Memories</h3>
             <div class="inline-row">
               <input id="memory-search" type="search" placeholder="Search memories…" />
@@ -284,14 +284,14 @@
             <div id="proposal-list" class="proposal-list"></div>
           </section>
 
-          <section class="panel" data-panel="persona" hidden>
+          <section id="settings-panel-persona" role="tabpanel" aria-labelledby="settings-tab-persona" class="panel" data-panel="persona" hidden>
             <h3>Active persona</h3>
             <pre id="persona-current" class="code-block">—</pre>
             <h3>History</h3>
             <ul id="persona-history" class="memory-list"></ul>
           </section>
 
-          <section class="panel" data-panel="automations" hidden>
+          <section id="settings-panel-automations" role="tabpanel" aria-labelledby="settings-tab-automations" class="panel" data-panel="automations" hidden>
             <h3>Triggers</h3>
             <p class="hint">Every trigger action still passes through the permission gate with <code>origin: trigger</code>.</p>
             <ul id="trigger-list" class="memory-list"></ul>
@@ -319,7 +319,7 @@
             <ul id="allow-rule-list" class="memory-list"></ul>
           </section>
 
-          <section class="panel" data-panel="skills" hidden>
+          <section id="settings-panel-skills" role="tabpanel" aria-labelledby="settings-tab-skills" class="panel" data-panel="skills" hidden>
             <h3>Local skills</h3>
             <p class="hint">Local skills are pinned by hash and run at minimum risk tier R2. They stay disabled until you enable them.</p>
             <ul id="skills-list" class="memory-list"></ul>
@@ -347,7 +347,7 @@
             </div>
           </section>
 
-          <section class="panel" data-panel="privacy" hidden>
+          <section id="settings-panel-privacy" role="tabpanel" aria-labelledby="settings-tab-privacy" class="panel" data-panel="privacy" hidden>
             <h3>Privacy &amp; data</h3>
             <div class="check-grid">
               <label class="check"><input id="set-observer" type="checkbox" /> Habit observer enabled</label>

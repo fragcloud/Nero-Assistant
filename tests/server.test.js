@@ -113,6 +113,16 @@ test('GET /api/health is public and reports mode', async () => {
   assert.equal(res.json.port, port);
 });
 
+test('UI responses set security headers and never cache the injected session token', async () => {
+  const res = await request('/', { session: false });
+  assert.equal(res.status, 200);
+  assert.match(res.headers['cache-control'], /no-store/);
+  assert.match(res.headers['content-security-policy'], /frame-ancestors 'none'/);
+  assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  assert.equal(res.headers['x-frame-options'], 'DENY');
+  assert.equal(res.headers['referrer-policy'], 'no-referrer');
+});
+
 test('protected API requires the session token', async () => {
   assert.equal((await request('/api/settings', { session: false })).status, 401);
   assert.equal((await request('/api/settings', { session: false, headers: { 'X-Nero-Session': 'wrong' } })).status, 401);
@@ -139,6 +149,23 @@ test('GET /api/settings never returns a full key', async () => {
   assert.equal(res.json.api_keys[0].masked, '****TAIL');
   assert.equal(res.json.api_keys[0].status, 'healthy');
   assert.equal(res.json.secrets.NERO_WEBHOOK_TOKEN.startsWith('****'), true);
+});
+
+test('GET /api/timeline returns recent persisted turns in chronological order with a bounded limit', async () => {
+  const firstId = nero.memory.appendTimeline({ role: 'user', text: 'persisted question' });
+  const secondId = nero.memory.appendTimeline({ role: 'assistant', text: 'persisted answer' });
+
+  const res = await request('/api/timeline?limit=1');
+  assert.equal(res.status, 200);
+  assert.equal(res.json.count, 1);
+  assert.deepEqual(res.json.timeline.map(({ id, role, text }) => ({ id, role, text })), [
+    { id: secondId, role: 'assistant', text: 'persisted answer' },
+  ]);
+  assert.ok(secondId > firstId);
+
+  const capped = await request('/api/timeline?limit=99999');
+  assert.equal(capped.status, 200);
+  assert.ok(capped.json.timeline.length <= 100);
 });
 
 test('PUT /api/settings validates and hot-applies config', async () => {

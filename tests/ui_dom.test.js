@@ -29,6 +29,50 @@ test('index.html loads the ES-module UI and injects the session placeholder', ()
   assert.match(html, /href="\/style\.css"/);
 });
 
+test('UI refreshes once when a server restart invalidates its session token', () => {
+  assert.match(app, /event\.code === 4401/);
+  assert.match(app, /message\.code === 'unauthorized'/);
+  assert.match(app, /function recoverSession\(\)/);
+  assert.match(app, /location\.reload\(\)/);
+});
+
+test('UI restores the persisted timeline after reload', () => {
+  assert.match(app, /api\('\/api\/timeline\?limit=50'\)/);
+  assert.match(app, /id: `timeline:\$\{row\.id\}`/);
+  assert.match(app, /await loadTimeline\(\)/);
+});
+
+test('modal focus stays inside the dialog and settings expose tab semantics', () => {
+  assert.match(app, /app\.inert = true/);
+  assert.match(app, /event\.key === 'Tab' && activeModal/);
+  assert.match(app, /returnFocus\?\.isConnected/);
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /role="tabpanel"/);
+  assert.match(html, /aria-selected="true"/);
+});
+
+test('permission confirmation cards are modal and trap keyboard focus', () => {
+  assert.match(app, /card\.setAttribute\('role', 'dialog'\)/);
+  assert.match(app, /drawer\.inert = hasPending/);
+  assert.match(app, /event\.key === 'Tab' && confirmation/);
+  assert.match(app, /syncConfirmationModalState\(\)/);
+  assert.match(app, /previous\.unlockTimer/);
+});
+
+test('UI renders API errors as text and bounds chat input', () => {
+  assert.match(app, /note\.textContent = message/);
+  assert.doesNotMatch(app, /innerHTML\s*=\s*`[^`]*\$\{error\.message\}/);
+  assert.match(html, /id="text-input"[^>]+maxlength="32000"/);
+  assert.match(app, /text\.length > MAX_UI_TEXT_LENGTH/);
+});
+
+test('settings save and memory search guard against overlapping requests', () => {
+  assert.match(app, /if \(saveButton\.disabled\) return/);
+  assert.match(app, /finally \{\s*saveButton\.disabled = false/);
+  assert.match(app, /const loadId = \+\+ui\.memoryLoadId/);
+  assert.match(app, /if \(loadId !== ui\.memoryLoadId\) return/);
+});
+
 test('public UI contains no hardcoded model IDs, ports or API keys', () => {
   const files = [
     'public/index.html',

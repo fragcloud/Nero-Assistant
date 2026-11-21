@@ -21,6 +21,7 @@ const ASSET_NAME = 'nero-ui.exe';
 const CHECKSUMS_NAME = 'SHA256SUMS';
 const MAX_BINARY_BYTES = 100 * 1024 * 1024;
 const MAX_CHECKSUMS_BYTES = 64 * 1024;
+const MAX_RELEASE_METADATA_BYTES = 1024 * 1024;
 const CHECKSUM_TIMEOUT_MS = 20_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const VERSION_RE = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
@@ -120,14 +121,14 @@ function parseChecksums(text) {
 
 async function downloadBuffer(
   url,
-  { fetchFn = globalThis.fetch, maxBytes = MAX_BINARY_BYTES, timeoutMs = DOWNLOAD_TIMEOUT_MS } = {},
+  { fetchFn = globalThis.fetch, maxBytes = MAX_BINARY_BYTES, timeoutMs = DOWNLOAD_TIMEOUT_MS, headers = {} } = {},
 ) {
   if (typeof fetchFn !== 'function') throw codedError('fetch_unavailable', 'global fetch is not available');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
   try {
-    const response = await fetchFn(url, { signal: controller.signal, redirect: 'follow' });
+    const response = await fetchFn(url, { signal: controller.signal, redirect: 'follow', headers });
     if (!response || !response.ok) {
       throw codedError(`http_${response?.status ?? 'error'}`, `download failed: HTTP ${response?.status ?? '?'}`);
     }
@@ -145,6 +146,37 @@ async function downloadBuffer(
   }
 }
 
+async function resolveAuthenticatedReleaseUrls({ version, repository }, { fetchFn, githubToken }) {
+  const releaseUrl = `https://api.github.com/repos/${repository}/releases/tags/v${version}`;
+  const raw = await downloadBuffer(releaseUrl, {
+    fetchFn,
+    maxBytes: MAX_RELEASE_METADATA_BYTES,
+    timeoutMs: CHECKSUM_TIMEOUT_MS,
+    headers: {
+      Authorization: `Bearer ${githubToken}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+  let release;
+  try {
+    release = JSON.parse(raw.toString('utf8'));
+  } catch {
+    throw codedError('release_metadata_invalid', 'GitHub release metadata is not valid JSON');
+  }
+  const assets = Array.isArray(release.assets) ? release.assets : [];
+  const binary = assets.find((asset) => asset?.name === ASSET_NAME);
+  const checksums = assets.find((asset) => asset?.name === CHECKSUMS_NAME);
+  if (!binary?.url || !checksums?.url) {
+    throw codedError('release_asset_missing', `release v${version} is missing ${ASSET_NAME} or ${CHECKSUMS_NAME}`);
+  }
+  return {
+    base: releaseUrl,
+    binaryUrl: binary.url,
+    checksumsUrl: checksums.url,
+  };
+}
+
 /**
  * Download + verify + atomically install `nero-ui.exe`.
  *
@@ -155,6 +187,7 @@ async function downloadBuffer(
  * @param {string} options.root Repository root.
  * @param {object} options.packageJson Parsed package.json (with `nero.ui`).
  * @param {Function} [options.fetchFn] Injectable fetch (tests).
+ * @param {string} [options.githubToken] Token used for private GitHub release assets.
  * @param {string} [options.releaseBaseUrl] Mirror override.
  * @param {string} [options.binDir] Destination directory (default `<root>/bin`).
  * @param {boolean} [options.verifyOnly] Only verify an already-installed binary.
@@ -164,6 +197,7 @@ async function installUiBinary({
   root,
   packageJson,
   fetchFn = globalThis.fetch,
+  githubToken = '',
   releaseBaseUrl = '',
   binDir = '',
   verifyOnly = false,
@@ -180,12 +214,21 @@ async function installUiBinary({
 
   let urls;
   try {
-    urls = resolveReleaseUrls(pin, { releaseBaseUrl });
+    urls = githubToken && !releaseBaseUrl
+      ? await resolveAuthenticatedReleaseUrls(pin, { fetchFn, githubToken })
+      : resolveReleaseUrls(pin, { releaseBaseUrl });
   } catch (err) {
     return { ok: false, reason: err.code || 'release_url_invalid', error: err.message };
   }
 
   const target = path.join(binDir || path.join(root, 'bin'), ASSET_NAME);
+  const assetHeaders = githubToken && !releaseBaseUrl
+    ? {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: 'application/octet-stream',
+        'X-GitHub-Api-Version': '2022-11-28',
+      }
+    : {};
 
   let checksums;
   try {
@@ -193,6 +236,7 @@ async function installUiBinary({
       fetchFn,
       maxBytes: MAX_CHECKSUMS_BYTES,
       timeoutMs: CHECKSUM_TIMEOUT_MS,
+      headers: assetHeaders,
     });
     checksums = parseChecksums(raw.toString('utf8'));
   } catch (err) {
@@ -221,7 +265,7 @@ async function installUiBinary({
 
   let binary;
   try {
-    binary = await downloadBuffer(urls.binaryUrl, { fetchFn, maxBytes: MAX_BINARY_BYTES });
+    binary = await downloadBuffer(urls.binaryUrl, { fetchFn, maxBytes: MAX_BINARY_BYTES, headers: assetHeaders });
   } catch (err) {
     return { ok: false, reason: 'download_failed', error: err.code || err.message, url: urls.binaryUrl };
   }
@@ -260,5 +304,6 @@ module.exports = {
   parseChecksums,
   readUiPin,
   resolveReleaseUrls,
+  resolveAuthenticatedReleaseUrls,
   sha256,
 };
