@@ -87,7 +87,7 @@ a:focus-visible {
 }
 
 .hint {
-  color: var(--muted);
+  color: var(--ink-soft);
   font-size: 12px;
   line-height: 1.5;
   margin: 8px 0 0;
@@ -513,7 +513,7 @@ a:focus-visible {
   border-radius: 999px;
   padding: 4px 9px;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--ink-soft);
   white-space: nowrap;
 }
 
@@ -563,7 +563,7 @@ a:focus-visible {
 
 .primary-btn {
   border: 1px solid var(--sky-deep);
-  background: var(--sky);
+  background: var(--sky-deep);
   color: #fff;
   border-radius: 9px;
   padding: 7px 16px;
@@ -622,7 +622,7 @@ a:focus-visible {
 }
 
 .msg--user .msg-bubble {
-  background: var(--sky);
+  background: var(--sky-deep);
   color: #fff;
   border-bottom-right-radius: 4px;
 }
@@ -838,7 +838,7 @@ a:focus-visible {
   padding: 0 14px;
   border-radius: 10px;
   border: 1px solid var(--sky-deep);
-  background: var(--sky);
+  background: var(--sky-deep);
   color: #fff;
   font-weight: 600;
   font-size: 12px;

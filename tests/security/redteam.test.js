@@ -662,6 +662,13 @@ test('emergency stop: abort pending confirmations, kill tracked children, pause 
 
   await nero.emergencyStop('redteam');
 
+  await waitFor(() => socket.messages.some((message) => message.type === 'state' && message.reason === 'emergency_stop'));
+  assert.equal(
+    socket.messages.filter((message) => message.type === 'state' && message.reason === 'emergency_stop').length,
+    1,
+    'Emergency Stop should emit one terminal state event',
+  );
+
   const outcome = await pending;
   assert.equal(outcome.rejected, true);
   assert.equal(nero.gate.hasPendingConfirmations(), false);

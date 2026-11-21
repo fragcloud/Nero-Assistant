@@ -113,6 +113,16 @@ test('GET /api/health is public and reports mode', async () => {
   assert.equal(res.json.port, port);
 });
 
+test('UI responses set security headers and never cache the injected session token', async () => {
+  const res = await request('/', { session: false });
+  assert.equal(res.status, 200);
+  assert.match(res.headers['cache-control'], /no-store/);
+  assert.match(res.headers['content-security-policy'], /frame-ancestors 'none'/);
+  assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  assert.equal(res.headers['x-frame-options'], 'DENY');
+  assert.equal(res.headers['referrer-policy'], 'no-referrer');
+});
+
 test('protected API requires the session token', async () => {
   assert.equal((await request('/api/settings', { session: false })).status, 401);
   assert.equal((await request('/api/settings', { session: false, headers: { 'X-Nero-Session': 'wrong' } })).status, 401);

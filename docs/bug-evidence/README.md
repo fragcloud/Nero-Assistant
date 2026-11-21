@@ -1,5 +1,7 @@
 # Bug evidence and verification
 
+For the focused post-install server and `nero-ui.exe` audit, see [NERO server and desktop UI runtime QA](RUNTIME_QA.md). It contains 28 confirmed runtime findings, reproduction evidence, and fix status; installer findings are excluded from that count.
+
 ## Private release asset returned 404
 
 The installer previously downloaded `nero-ui.exe` and `SHA256SUMS` from the public browser release URL. The repository is private, so an unauthenticated request receives GitHub's 404 page even though release `v3.1.0` and both assets exist.
@@ -44,10 +46,10 @@ Runtime redaction and publish-time scanning now recognize bounded `AQ.` authoriz
 
 ## Verification performed
 
-- JavaScript: 196 tests passed.
+- JavaScript: 202 tests passed.
 - Python native helper: 7 tests passed.
-- Syntax check: 61/61 JavaScript files passed.
-- Secret scan: 103 publishable files passed.
+- Syntax check: 62/62 JavaScript files passed.
+- Secret scan: 115 publishable files passed.
 - Dependency audit: 0 vulnerabilities.
 - Windows clean setup: Node 22.21.1, `npm ci` succeeded, private release binary verified.
 - Runtime: `/api/health` returned `ok: true`; `nero-ui.exe` and the Node server remained running.

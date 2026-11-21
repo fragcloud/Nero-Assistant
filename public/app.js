@@ -24,6 +24,7 @@ if (TAURI) document.documentElement.classList.add('tauri');
 const BUBBLE_SIZE = { width: 112, height: 112 };
 const DRAWER_SIZE = { width: 420, height: 700 };
 const MODAL_SIZE = { width: 580, height: 820 };
+const MAX_UI_TEXT_LENGTH = 32_000;
 
 const app = $('#app');
 const drawer = $('#drawer');
@@ -35,6 +36,8 @@ const toastLayer = $('#toast-layer');
 const textInput = $('#text-input');
 const settingsModal = $('#settings-modal');
 const onboardingModal = $('#onboarding');
+let activeModal = null;
+let modalReturnFocus = null;
 
 const ui = {
   socket: null,
@@ -68,6 +71,8 @@ const ui = {
   activeTab: 'general',
   editingMcpId: null,
   telemetryRefreshTimer: null,
+  memorySearchTimer: null,
+  memoryLoadId: 0,
 };
 
 /* ------------------------------------------------------------------ */
@@ -133,6 +138,24 @@ async function api(path, { method = 'GET', body = null } = {}) {
   return json;
 }
 
+function showLoadError(container, message, { tag = 'li' } = {}) {
+  const note = document.createElement(tag);
+  note.className = 'empty-note';
+  note.textContent = message;
+  container.replaceChildren(note);
+}
+
+async function runUiAction(action, after) {
+  try {
+    await action();
+    if (after) await after();
+    return true;
+  } catch (error) {
+    toast(error.message, true);
+    return false;
+  }
+}
+
 function send(type, payload = {}) {
   if (!ui.socket || ui.socket.readyState !== WebSocket.OPEN) {
     toast('Not connected to the Nero server yet.', true);
@@ -189,12 +212,28 @@ async function openModal(modal) {
     bubble.setAttribute('aria-expanded', 'true');
   }
   await applyWindowSize(MODAL_SIZE);
+  if (activeModal === modal && !modal.hidden) return;
+  if (activeModal && activeModal !== modal) activeModal.hidden = true;
+  if (!activeModal) modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   modal.hidden = false;
+  app.inert = true;
+  activeModal = modal;
+  const first = modal.querySelector(
+    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+  );
+  first?.focus({ preventScroll: true });
 }
 
 async function closeModal(modal) {
+  const returnFocus = activeModal === modal ? modalReturnFocus : null;
   modal.hidden = true;
+  if (activeModal === modal) {
+    activeModal = null;
+    modalReturnFocus = null;
+    app.inert = false;
+  }
   await applyWindowSize(app.dataset.view === 'drawer' ? DRAWER_SIZE : BUBBLE_SIZE);
+  if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
 }
 
 /* ------------------------------------------------------------------ */
@@ -651,21 +690,38 @@ function finishToolPill({ callId, status, durationMs, error }) {
 /* Confirmation cards                                                */
 /* ------------------------------------------------------------------ */
 
+function syncConfirmationModalState() {
+  const hasPending = ui.confirmations.size > 0;
+  bubble.inert = hasPending;
+  drawer.inert = hasPending;
+  if (!hasPending && activeModal === null && textInput.isConnected) textInput.focus({ preventScroll: true });
+}
+
 function showConfirmation(request) {
   openDrawer().catch(() => {});
   if (!request || !request.id) return;
-  if (ui.confirmations.has(request.id)) ui.confirmations.get(request.id).element.remove();
+  const previous = ui.confirmations.get(request.id);
+  if (previous) {
+    if (previous.timer) clearInterval(previous.timer);
+    if (previous.unlockTimer) clearTimeout(previous.unlockTimer);
+    previous.element.remove();
+    ui.confirmations.delete(request.id);
+  }
   confirmLayer.classList.remove('is-empty');
 
   const tier = Number(request.tier) || 2;
   const card = document.createElement('div');
   card.className = `confirm-card tier-${tier}`;
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
 
   const head = document.createElement('div');
   head.className = 'confirm-head';
   const tool = document.createElement('span');
   tool.className = 'confirm-tool';
+  tool.id = `confirm-title-${request.id}`;
   tool.textContent = request.tool;
+  card.setAttribute('aria-labelledby', tool.id);
   const tierBadge = document.createElement('span');
   tierBadge.className = `tier-badge tier-${tier}`;
   tierBadge.textContent = `R${tier}`;
@@ -722,21 +778,24 @@ function showConfirmation(request) {
   const createdAt = Date.now();
   const expiresAt = num(request.expiresAt, Date.now() + 60_000);
   let r3Unlocked = tier !== 3;
+  let unlockTimer = null;
   if (tier === 3) {
     approve.disabled = true;
-    setTimeout(() => {
+    unlockTimer = setTimeout(() => {
       r3Unlocked = true;
       approve.disabled = false;
       approve.textContent = 'Approve';
     }, 1000);
   }
 
-  const entry = { element: card, nonce: request.nonce, timer: null };
+  const entry = { element: card, nonce: request.nonce, timer: null, unlockTimer };
   const cleanup = () => {
     if (entry.timer) clearInterval(entry.timer);
+    if (entry.unlockTimer) clearTimeout(entry.unlockTimer);
     ui.confirmations.delete(request.id);
     card.remove();
     confirmLayer.classList.toggle('is-empty', confirmLayer.children.length === 0);
+    syncConfirmationModalState();
   };
 
   entry.timer = setInterval(() => {
@@ -766,6 +825,7 @@ function showConfirmation(request) {
   });
 
   ui.confirmations.set(request.id, entry);
+  syncConfirmationModalState();
   reject.focus({ preventScroll: true });
 }
 
@@ -773,9 +833,11 @@ function resolveConfirmationCard({ id, decision }) {
   const entry = ui.confirmations.get(id);
   if (!entry) return;
   if (entry.timer) clearInterval(entry.timer);
+  if (entry.unlockTimer) clearTimeout(entry.unlockTimer);
   entry.element.remove();
   ui.confirmations.delete(id);
   confirmLayer.classList.toggle('is-empty', confirmLayer.children.length === 0);
+  syncConfirmationModalState();
   if (decision === 'approved') toast('Action approved.');
   if (decision === 'rejected') toast('Action rejected.');
   if (decision === 'timeout') toast('Confirmation timed out.', true);
@@ -1337,6 +1399,9 @@ function collectEnvPatch() {
 
 async function saveSettings() {
   const status = $('#settings-status');
+  const saveButton = $('#settings-save');
+  if (saveButton.disabled) return;
+  saveButton.disabled = true;
   setStatus(status, 'Saving…');
   const beforeInput = ui.config?.audio?.input_device_id;
   const beforeOutput = ui.config?.audio?.output_device_id;
@@ -1362,6 +1427,8 @@ async function saveSettings() {
   } catch (error) {
     setStatus(status, error.message, 'error');
     toast(error.message, true);
+  } finally {
+    saveButton.disabled = false;
   }
 }
 
@@ -1503,6 +1570,7 @@ function scheduleTelemetryRefresh() {
 /* ------------------------------------------------------------------ */
 
 async function loadMemories() {
+  const loadId = ++ui.memoryLoadId;
   const container = $('#memory-list');
   container.innerHTML = '';
   const params = new URLSearchParams({ status: $('#memory-status').value, limit: '100' });
@@ -1512,13 +1580,15 @@ async function loadMemories() {
   if (category) params.set('category', category);
   try {
     const data = await api(`/api/memories?${params.toString()}`);
+    if (loadId !== ui.memoryLoadId) return;
     if (!data.memories || data.memories.length === 0) {
       container.innerHTML = '<li class="empty-note">No memories match this filter.</li>';
       return;
     }
     for (const memory of data.memories) container.append(memoryItem(memory));
   } catch (error) {
-    container.innerHTML = `<li class="empty-note">Could not load memories: ${error.message}</li>`;
+    if (loadId !== ui.memoryLoadId) return;
+    showLoadError(container, `Could not load memories: ${error.message}`);
   }
 }
 
@@ -1537,8 +1607,10 @@ function memoryItem(memory) {
   pin.type = 'button';
   pin.textContent = memory.pinned ? 'Unpin' : 'Pin';
   pin.addEventListener('click', async () => {
-    await api(`/api/memories/${memory.id}`, { method: 'PATCH', body: { pinned: !memory.pinned } });
-    loadMemories();
+    await runUiAction(
+      () => api(`/api/memories/${memory.id}`, { method: 'PATCH', body: { pinned: !memory.pinned } }),
+      loadMemories,
+    );
   });
 
   const edit = document.createElement('button');
@@ -1577,8 +1649,7 @@ function memoryItem(memory) {
   remove.textContent = 'Delete';
   remove.addEventListener('click', async () => {
     if (!window.confirm('Delete this memory permanently?')) return;
-    await api(`/api/memories/${memory.id}`, { method: 'DELETE' });
-    loadMemories();
+    await runUiAction(() => api(`/api/memories/${memory.id}`, { method: 'DELETE' }), loadMemories);
   });
 
   if (memory.status !== 'active') {
@@ -1586,8 +1657,10 @@ function memoryItem(memory) {
     activate.type = 'button';
     activate.textContent = memory.status === 'archived' ? 'Restore' : 'Activate';
     activate.addEventListener('click', async () => {
-      await api(`/api/memories/${memory.id}`, { method: 'PATCH', body: { status: 'active' } });
-      loadMemories();
+      await runUiAction(
+        () => api(`/api/memories/${memory.id}`, { method: 'PATCH', body: { status: 'active' } }),
+        loadMemories,
+      );
     });
     actions.append(activate);
   }
@@ -1623,7 +1696,7 @@ async function loadProposals() {
     }
     if (count === 0) container.innerHTML = '<div class="empty-note">No pending miner proposals.</div>';
   } catch (error) {
-    container.innerHTML = `<li class="empty-note">Could not load proposals: ${error.message}</li>`;
+    showLoadError(container, `Could not load proposals: ${error.message}`);
   }
 }
 
@@ -1737,7 +1810,7 @@ async function loadAutomations() {
     }
     if (data.paused) list.prepend(Object.assign(document.createElement('li'), { className: 'system-line', textContent: 'All triggers are paused (Emergency Stop).' }));
   } catch (error) {
-    $('#trigger-list').innerHTML = `<li class="empty-note">Could not load triggers: ${error.message}</li>`;
+    showLoadError($('#trigger-list'), `Could not load triggers: ${error.message}`);
   }
 
   try {
@@ -1763,8 +1836,7 @@ async function loadAutomations() {
       revoke.className = 'danger-btn';
       revoke.textContent = 'Revoke';
       revoke.addEventListener('click', async () => {
-        await api(`/api/allow-rules/${rule.id}`, { method: 'DELETE' });
-        loadAutomations();
+        await runUiAction(() => api(`/api/allow-rules/${rule.id}`, { method: 'DELETE' }), loadAutomations);
       });
       actions.append(revoke);
       main.append(text, actions);
@@ -1772,7 +1844,7 @@ async function loadAutomations() {
       list.append(li);
     }
   } catch (error) {
-    $('#allow-rule-list').innerHTML = `<li class="empty-note">Could not load allow rules: ${error.message}</li>`;
+    showLoadError($('#allow-rule-list'), `Could not load allow rules: ${error.message}`);
   }
 }
 
@@ -1794,8 +1866,10 @@ function triggerItem(trigger) {
   toggle.type = 'button';
   toggle.textContent = trigger.enabled ? 'Disable' : 'Enable';
   toggle.addEventListener('click', async () => {
-    await api(`/api/triggers/${trigger.id}`, { method: 'PATCH', body: { enabled: !trigger.enabled } });
-    loadAutomations();
+    await runUiAction(
+      () => api(`/api/triggers/${trigger.id}`, { method: 'PATCH', body: { enabled: !trigger.enabled } }),
+      loadAutomations,
+    );
   });
 
   const remove = document.createElement('button');
@@ -1803,8 +1877,7 @@ function triggerItem(trigger) {
   remove.className = 'danger-btn';
   remove.textContent = 'Delete';
   remove.addEventListener('click', async () => {
-    await api(`/api/triggers/${trigger.id}`, { method: 'DELETE' });
-    loadAutomations();
+    await runUiAction(() => api(`/api/triggers/${trigger.id}`, { method: 'DELETE' }), loadAutomations);
   });
 
   actions.append(toggle, remove);
@@ -1863,8 +1936,10 @@ async function loadSkillsAndMcp() {
         toggle.textContent = skill.enabled ? 'Disable' : 'Enable';
         toggle.addEventListener('click', async () => {
           if (!skill.enabled && !window.confirm('Enable this skill? It can request R2/R3 capabilities.')) return;
-          await api(`/api/skills/${encodeURIComponent(skill.name)}/toggle`, { method: 'POST', body: { enabled: !skill.enabled } });
-          loadSkillsAndMcp();
+          await runUiAction(
+            () => api(`/api/skills/${encodeURIComponent(skill.name)}/toggle`, { method: 'POST', body: { enabled: !skill.enabled } }),
+            loadSkillsAndMcp,
+          );
         });
         actions.append(toggle);
         main.append(text, actions);
@@ -1884,7 +1959,7 @@ async function loadSkillsAndMcp() {
       }
     }
   } catch (error) {
-    $('#skills-list').innerHTML = `<li class="empty-note">Could not load skills: ${error.message}</li>`;
+    showLoadError($('#skills-list'), `Could not load skills: ${error.message}`);
   }
 
   try {
@@ -1939,8 +2014,7 @@ async function loadSkillsAndMcp() {
       remove.textContent = 'Delete';
       remove.addEventListener('click', async () => {
         if (!window.confirm(`Delete MCP server ${server.name}?`)) return;
-        await api(`/api/mcp/${server.id}`, { method: 'DELETE' });
-        loadSkillsAndMcp();
+        await runUiAction(() => api(`/api/mcp/${server.id}`, { method: 'DELETE' }), loadSkillsAndMcp);
       });
 
       actions.append(toggle, edit, remove);
@@ -1960,7 +2034,7 @@ async function loadSkillsAndMcp() {
       list.append(li);
     }
   } catch (error) {
-    $('#mcp-list').innerHTML = `<li class="empty-note">Could not load MCP servers: ${error.message}</li>`;
+    showLoadError($('#mcp-list'), `Could not load MCP servers: ${error.message}`);
   }
 }
 
@@ -2016,7 +2090,12 @@ function resetMcpForm() {
 
 async function loadTab(tab) {
   ui.activeTab = tab;
-  $$('#settings-tabs .tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
+  $$('#settings-tabs .tab').forEach((button) => {
+    const active = button.dataset.tab === tab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+  });
   $$('.tab-panels .panel[data-panel]').forEach((panel) => {
     panel.hidden = panel.dataset.panel !== tab;
   });
@@ -2230,8 +2309,7 @@ function wireUi() {
 
   $('#btn-silent-toggle').addEventListener('click', () => {
     const next = !ui.silent;
-    setSilent(next);
-    send('set_silent_mode', { value: next });
+    if (send('set_silent_mode', { value: next })) setSilent(next);
   });
 
   $('#btn-mic').addEventListener('click', () => {
@@ -2241,16 +2319,15 @@ function wireUi() {
   for (const button of $$('#autonomy-modes .seg-btn')) {
     button.addEventListener('click', () => {
       const mode = button.dataset.autonomy;
-      setAutonomy(mode);
-      send('set_autonomy', { value: mode });
+      if (send('set_autonomy', { value: mode })) setAutonomy(mode);
     });
   }
 
   for (const button of $$('#listen-modes .seg-btn')) {
     const mode = button.dataset.listen;
     button.addEventListener('click', async () => {
+      if (!send('set_listen_mode', { value: mode })) return;
       setListenMode(mode);
-      send('set_listen_mode', { value: mode });
       if (mode === 'open_mic' || mode === 'ptt') {
         await ensureCapture().catch(() => {});
       }
@@ -2260,8 +2337,8 @@ function wireUi() {
         event.preventDefault();
         button.setPointerCapture?.(event.pointerId);
         if (ui.listenMode !== mode) {
+          if (!send('set_listen_mode', { value: mode })) return;
           setListenMode(mode);
-          send('set_listen_mode', { value: mode });
         }
         if (mode === 'ptt') ui.pttLocal = true;
         else {
@@ -2285,8 +2362,9 @@ function wireUi() {
 
   $('#btn-screen').addEventListener('click', () => {
     const next = !ui.screen.enabled;
-    setScreenShare({ enabled: next, streaming: false, paused: null });
-    send('toggle_screen_share', { value: next });
+    if (send('toggle_screen_share', { value: next })) {
+      setScreenShare({ enabled: next, streaming: false, paused: null });
+    }
   });
 
   $('#btn-stop').addEventListener('click', () => send('emergency_stop', {}));
@@ -2296,6 +2374,10 @@ function wireUi() {
     event.preventDefault();
     const text = textInput.value.trim();
     if (!text) return;
+    if (text.length > MAX_UI_TEXT_LENGTH) {
+      toast(`Message is too long (${text.length.toLocaleString()} characters). Maximum is ${MAX_UI_TEXT_LENGTH.toLocaleString()}.`, true);
+      return;
+    }
     if (!send('text', { text })) return;
     textInput.value = '';
     textInput.style.height = 'auto';
@@ -2316,6 +2398,20 @@ function wireUi() {
   $('#settings-tabs').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-tab]');
     if (button) loadTab(button.dataset.tab);
+  });
+  $('#settings-tabs').addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = $$('#settings-tabs .tab');
+    const current = Math.max(0, tabs.indexOf(document.activeElement));
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? tabs.length - 1
+          : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    event.preventDefault();
+    loadTab(tabs[next].dataset.tab);
+    tabs[next].focus();
   });
 
   $('#btn-telemetry-refresh').addEventListener('click', () => loadTelemetry());
@@ -2368,8 +2464,7 @@ function wireUi() {
 
   $('#btn-trigger-create').addEventListener('click', createTrigger);
   $('#btn-trigger-resume').addEventListener('click', async () => {
-    await api('/api/triggers/resume', { method: 'POST' });
-    loadAutomations();
+    await runUiAction(() => api('/api/triggers/resume', { method: 'POST' }), loadAutomations);
   });
 
   $('#btn-mcp-save').addEventListener('click', saveMcpServer);
@@ -2419,6 +2514,42 @@ function wireUi() {
   $('#ob-close').addEventListener('click', skipOnboarding);
 
   document.addEventListener('keydown', (event) => {
+    const confirmation = [...confirmLayer.querySelectorAll('.confirm-card')].at(-1);
+    if (event.key === 'Tab' && confirmation) {
+      const focusable = $$('input:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])', confirmation).filter(
+        (element) => !element.closest('[hidden]'),
+      );
+      if (focusable.length > 0) {
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+    if (event.key === 'Tab' && activeModal && !activeModal.hidden) {
+      const focusable = $$(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+        activeModal,
+      ).filter((element) => !element.closest('[hidden]'));
+      if (focusable.length > 0) {
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
     if (event.key !== 'Escape') return;
     if (!settingsModal.hidden) {
       closeModal(settingsModal);

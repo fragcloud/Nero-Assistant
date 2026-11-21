@@ -10,6 +10,7 @@ const MODES = ['focus', 'casual'];
 const AUTONOMY_MODES = ['passive', 'assisted', 'autonomous'];
 const TOOL_STATUS = ['ok', 'error', 'rejected', 'timeout', 'aborted'];
 const DECISIONS = ['approved', 'rejected', 'timeout', 'aborted'];
+const MAX_UI_TEXT_LENGTH = 32_000;
 
 const isStr = (v) => typeof v === 'string';
 const isBool = (v) => typeof v === 'boolean';
@@ -102,7 +103,10 @@ const SCHEMAS = {
 
   // ---- UI -> Server ----
   hello: { direction: 'in', problems: (p) => (isStr(p.session) ? [] : ['session']) },
-  text: { direction: 'in', problems: (p) => (isStr(p.text) && p.text.length > 0 ? [] : ['text']) },
+  text: {
+    direction: 'in',
+    problems: (p) => (isStr(p.text) && p.text.length > 0 && p.text.length <= MAX_UI_TEXT_LENGTH ? [] : ['text']),
+  },
   confirm_response: {
     direction: 'in',
     problems: (p) =>
