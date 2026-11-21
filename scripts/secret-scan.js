@@ -50,6 +50,7 @@ const PLACEHOLDER_USERS = new Set([
 
 const PATTERNS = [
   { name: 'gemini_key', regex: /AIza[0-9A-Za-z_-]{35}/g },
+  { name: 'gemini_auth_key', regex: /\bAQ\.[0-9A-Za-z_-]{40,}(?![0-9A-Za-z_-])/g },
   { name: 'openai_key', regex: /sk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
   { name: 'github_token', regex: /gh[pousr]_[A-Za-z0-9]{36,}/g },
   { name: 'slack_token', regex: /xox[baprs]-[A-Za-z0-9-]{10,}/g },
@@ -72,7 +73,7 @@ function isPlaceholder(match, { pathGroup = 0 } = {}) {
   }
   if (/redacted/i.test(value)) return true;
   if (distinctChars(value) <= 2) return true;
-  const body = value.replace(/^(?:AIza|sk-(?:proj-)?|gh[pousr]_|xox[baprs]-|AKIA)/, '');
+  const body = value.replace(/^(?:AIza|AQ\.|sk-(?:proj-)?|gh[pousr]_|xox[baprs]-|AKIA)/, '');
   if (/test|dummy|example|fake|placeholder|sample|fixture|secret-in-query/i.test(value)) return true;
   if (/continuation|\.\.\.|…/.test(value)) return true;
   if (distinctChars(body) <= 2) return true;

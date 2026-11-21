@@ -22,6 +22,12 @@ The server now exposes a session-protected, bounded recent-timeline endpoint. Th
 
 ![Timeline restored after the fix](timeline-restored-after-fix.png)
 
+## New Gemini authorization keys bypassed runtime redaction
+
+Google AI Studio now issues `AQ.` authorization keys as well as legacy `AIza` keys. Live testing found that NERO accepted the new key format, but its runtime scrubber and repository scanner only recognized the legacy format. An `AQ.` key embedded in a memory, window title, tool result, or diagnostic text could therefore be persisted or forwarded without redaction.
+
+Runtime redaction and publish-time scanning now recognize bounded `AQ.` authorization-key shapes. The regression test uses a synthetic key; no user credential is stored in the repository. A live memory create/read/delete check confirmed the value was replaced with `[REDACTED:GEMINI_AUTH_KEY]` before persistence.
+
 ## Other reproduced defects fixed in this branch
 
 | Area | Failure | Fix |
@@ -33,6 +39,7 @@ The server now exposes a session-protected, bounded recent-timeline endpoint. Th
 | Settings side effects | A failed native hot-apply could leave the saved config changed. | Roll the config back atomically when a required side effect fails. |
 | Server restart | An open UI kept the old session token and produced repeated unauthorized requests. | Reload once when a protected request reports an invalid session so the new token is injected. |
 | Conversation reload | Persisted timeline turns disappeared from the drawer after reload, also hiding Rewind. | Fetch a bounded protected timeline during boot and render the saved turns chronologically. |
+| Gemini auth-key privacy | New `AQ.` Gemini authorization keys bypassed redaction used before persistence and cloud context. | Recognize and redact the new bounded key format at runtime and in the repository scanner. |
 | Test shutdown | A confirmation timeout kept the Node test process alive. | Allow the timer to be unreferenced after it is scheduled. |
 
 ## Verification performed

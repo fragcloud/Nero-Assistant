@@ -260,7 +260,9 @@ test('version helpers parse, compare and bump every release file', () => {
 
 test('secret scan flags live-looking keys and real home paths but allows fixtures and placeholders', () => {
   const liveGemini = 'AIza0123456789abcdefghijABCDEFGHIJKLMNO';
+  const liveGeminiAuth = `AQ.${'Ab8RN6JmMNhw88QOyGOYQqWcvLIK0Gw2Cf2qTWImPVQnJVuvA'}`;
   assert.equal(scanText(`key: ${liveGemini}`, 'server/example.js').length, 1);
+  assert.equal(scanText(`key: ${liveGeminiAuth}`, 'server/example.js')[0].pattern, 'gemini_auth_key');
   assert.equal(scanText(`key: AIza${'S'.repeat(35)}`, 'server/example.js').length, 0);
   assert.equal(scanText(`key: ${liveGemini}`, 'tests/example.test.js').length, 0, 'test fixtures are exempt from key patterns');
   assert.equal(scanText(`key: ${liveGemini}`, 'tests/example.test.js', { includeFixtures: true }).length, 1);
