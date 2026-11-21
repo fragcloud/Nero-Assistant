@@ -39,6 +39,30 @@ test('loadConfig seeds defaults, writes the file and keeps unknown keys on reloa
   assert.deepEqual(onDisk.extraSection, { keep: 'me' });
 });
 
+test('loadConfig repairs invalid known values and removes secret-looking unknown keys', () => {
+  const configPath = tempConfigPath();
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      config_version: 1,
+      server: { port: 'oops' },
+      autonomy: { mode: 'anything' },
+      GEMINI_API_KEY_1: 'fake-secret',
+      integration: { githubTokenBackup: 'fake-token', keep: 'safe' },
+    }),
+  );
+
+  const store = knowledge.createConfigStore({ configPath, templatePath: null });
+  const config = store.loadConfig();
+
+  assert.equal(config.server.port, 4817);
+  assert.equal(config.autonomy.mode, 'assisted');
+  assert.equal(config.GEMINI_API_KEY_1, undefined);
+  assert.deepEqual(config.integration, { keep: 'safe' });
+  assert.deepEqual(store.validateConfig(config), []);
+  assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).GEMINI_API_KEY_1, undefined);
+});
+
 test('saveConfig validates ranges and enums', () => {
   const configPath = tempConfigPath();
   const store = knowledge.createConfigStore({ configPath, templatePath: null });
@@ -73,6 +97,8 @@ test('saveConfig rejects secrets and emits config_changed', () => {
   store.loadConfig();
 
   assert.throws(() => store.saveConfig({ server: { api_key: 'oops' } }), /secrets are not allowed/);
+  assert.throws(() => store.saveConfig({ GEMINI_API_KEY_1: 'oops' }), /secrets are not allowed/);
+  assert.throws(() => store.saveConfig({ integration: { githubTokenBackup: 'oops' } }), /secrets are not allowed/);
 
   store.saveConfig({ live: { voice: 'Puck' } });
   assert.deepEqual(events.at(-1), ['config_changed', { keys: ['live'] }]);

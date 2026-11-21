@@ -17,10 +17,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const dotenv = require('dotenv');
 
 const paths = require('../server/paths');
-const { writeEnvFile } = require('../server/keys');
 const { installUiBinary } = require('./lib/ui-binary');
 
 const ROOT = paths.ROOT;
@@ -60,6 +58,10 @@ function seedHome() {
 }
 
 function ensureWebhookToken() {
+  // These modules are installed by installNodeDeps(). Keep them out of the
+  // bootstrap path so setup can run from a clean clone.
+  const dotenv = require('dotenv');
+  const { writeEnvFile } = require('../server/keys');
   let current = {};
   try {
     current = dotenv.parse(fs.readFileSync(paths.ENV_PATH, 'utf8'));
@@ -86,11 +88,6 @@ function run(command, args, options = {}) {
 
 function installNodeDeps() {
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const hasModules = fs.existsSync(path.join(ROOT, 'node_modules'));
-  if (hasModules && !flags.has('--force')) {
-    info('node_modules present, skipping npm install (use --force to reinstall)');
-    return true;
-  }
   const hasLock = fs.existsSync(path.join(ROOT, 'package-lock.json'));
   const args = [hasLock ? 'ci' : 'install', '--no-audit', '--no-fund'];
   info(`running npm ${args[0]}…`);
@@ -186,9 +183,13 @@ async function fetchUiBinary() {
 async function main() {
   info('NERO 3.1 setup');
   checkNodeVersion();
-  seedHome();
-  ensureWebhookToken();
   const npmOk = installNodeDeps();
+  seedHome();
+  if (npmOk) {
+    ensureWebhookToken();
+  } else {
+    warn('skipping webhook token generation until npm dependencies are installed');
+  }
   const pyOk = installPythonDeps();
 
   const ui = await fetchUiBinary().catch((err) => {
@@ -202,7 +203,7 @@ async function main() {
   info(`database:    ${paths.DB_PATH}`);
   info(`runtime:     ${paths.RUNTIME_PATH}`);
   info(`npm deps:    ${npmOk ? 'ok' : 'FAILED'}`);
-  info(`python deps: ${pyOk ? 'ok' : 'skipped/failed (needed from session 2b)'}`);
+  info(`python deps: ${flags.has('--skip-python') ? 'skipped' : pyOk ? 'ok' : 'FAILED (needed from session 2b)'}`);
   info(`ui binary:   ${ui.ok ? 'verified' : `browser fallback (${ui.reason})`}`);
   info('');
   info('Next: add GEMINI_API_KEY_1 to ~/.nero/.env, then run `npm start` or launcher\\start-nero.cmd.');

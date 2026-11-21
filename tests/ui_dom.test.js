@@ -29,6 +29,13 @@ test('index.html loads the ES-module UI and injects the session placeholder', ()
   assert.match(html, /href="\/style\.css"/);
 });
 
+test('UI refreshes once when a server restart invalidates its session token', () => {
+  assert.match(app, /event\.code === 4401/);
+  assert.match(app, /message\.code === 'unauthorized'/);
+  assert.match(app, /function recoverSession\(\)/);
+  assert.match(app, /location\.reload\(\)/);
+});
+
 test('public UI contains no hardcoded model IDs, ports or API keys', () => {
   const files = [
     'public/index.html',

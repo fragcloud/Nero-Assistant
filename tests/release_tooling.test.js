@@ -110,6 +110,17 @@ test('resolveReleaseUrls builds GitHub asset URLs and rejects insecure hosts', (
   );
 });
 
+test('installer bootstraps before loading npm modules and preserves the bundled SQLite prebuild flag', () => {
+  const setup = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'setup.js'), 'utf8');
+  const header = setup.split('function ensureWebhookToken')[0];
+  const lock = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package-lock.json'), 'utf8'));
+
+  assert.doesNotMatch(header, /require\(['"]dotenv['"]\)/);
+  assert.match(setup, /const npmOk = installNodeDeps\(\);[\s\S]*ensureWebhookToken\(\)/);
+  assert.doesNotMatch(setup, /node_modules present, skipping npm install/);
+  assert.equal(lock.packages['node_modules/better-sqlite3'].gypfile, false);
+});
+
 test('installUiBinary installs only verified bytes, is idempotent, and never touches a bad existing file', async () => {
   const root = makeRoot();
   const binary = Buffer.from('MZ fake nero shell');

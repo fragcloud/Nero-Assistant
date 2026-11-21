@@ -39,6 +39,7 @@ const onboardingModal = $('#onboarding');
 const ui = {
   socket: null,
   reconnectTimer: null,
+  authRecoveryStarted: false,
   config: null,
   apiKeys: [],
   secrets: {},
@@ -375,6 +376,18 @@ function applySettings(settings) {
 /* WebSocket                                                         */
 /* ------------------------------------------------------------------ */
 
+function recoverSession() {
+  if (ui.authRecoveryStarted) return;
+  ui.authRecoveryStarted = true;
+  if (ui.reconnectTimer) {
+    clearTimeout(ui.reconnectTimer);
+    ui.reconnectTimer = null;
+  }
+  setConnection('refreshing', 'down');
+  setServerState('offline');
+  location.reload();
+}
+
 function connect() {
   if (ui.reconnectTimer) {
     clearTimeout(ui.reconnectTimer);
@@ -404,7 +417,11 @@ function connect() {
     handleEvent(message);
   });
 
-  socket.addEventListener('close', () => {
+  socket.addEventListener('close', (event) => {
+    if (event.code === 4401) {
+      recoverSession();
+      return;
+    }
     setConnection('offline', 'down');
     setServerState('offline');
     if (ui.reconnectTimer) return;
@@ -470,6 +487,10 @@ function handleEvent(message) {
       if (!settingsModal.hidden && ui.activeTab === 'skills') loadSkillsAndMcp();
       break;
     case 'error':
+      if (message.code === 'unauthorized') {
+        recoverSession();
+        break;
+      }
       toast(message.message || message.code || 'Server error', true);
       addSystemLine(`${message.code}: ${message.message}`, true);
       break;
